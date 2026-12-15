@@ -183,3 +183,119 @@ def test_mat_without_variable_errors(tmp_path, capsys):
     code = main(["scan", str(path), "--sfreq", str(SFREQ), "--quiet"])
     assert code == 2
     assert "variable" in capsys.readouterr().err
+
+
+def test_min_confidence_filters_labels(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    out = tmp_path / "labels.json"
+    main(["scan", str(path), "--sfreq", str(SFREQ), "--min-confidence", "0.999", "-o", str(out)])
+    assert labels_from_json(out.read_text()) == []
+    main(["scan", str(path), "--sfreq", str(SFREQ), "--min-confidence", "0", "-o", str(out)])
+    assert labels_from_json(out.read_text())
+
+
+def test_start_stop_slices_the_recording(tmp_path, capsys):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    main(["scan", str(path), "--sfreq", str(SFREQ), "--start", "0", "--stop", "2"])
+    captured = capsys.readouterr().out
+    assert "2.00 s" in captured
+
+
+def test_config_file_is_loaded(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    config = tmp_path / "config.json"
+    config.write_text('{"eye": {"sigma_threshold": 1000.0}, "families": ["eye"]}', encoding="utf-8")
+    out = tmp_path / "labels.json"
+    code = main(["scan", str(path), "--sfreq", str(SFREQ), "--config", str(config), "-o", str(out)])
+    assert code == 0
+    assert labels_from_json(out.read_text()) == []
+
+
+def test_unknown_config_key_is_an_input_error(tmp_path, capsys):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    config = tmp_path / "config.json"
+    config.write_text('{"nonsense": 1}', encoding="utf-8")
+    code = main(["scan", str(path), "--sfreq", str(SFREQ), "--config", str(config)])
+    assert code == 2
+    assert "unknown config keys" in capsys.readouterr().err
+
+
+def test_bids_events_export(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    events = tmp_path / "events.tsv"
+    code = main(["scan", str(path), "--sfreq", str(SFREQ), "--bids-events", str(events), "--quiet"])
+    assert code == 0
+    lines = events.read_text(encoding="utf-8").strip().splitlines()
+    assert lines[0].startswith("onset\tduration\ttrial_type")
+    assert "eye_blink" in lines[1]
+
+
+def test_batch_directory_scan(tmp_path, capsys):
+    first = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"], name="first.csv")
+    second = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"], name="second.csv")
+    out_dir = tmp_path / "labels"
+    events_dir = tmp_path / "events"
+    code = main(
+        [
+            "scan",
+            str(tmp_path),
+            "--sfreq",
+            str(SFREQ),
+            "-o",
+            str(out_dir),
+            "--bids-events",
+            str(events_dir),
+        ]
+    )
+    assert code == 0
+    assert {p.name for p in out_dir.iterdir()} == {"first.json", "second.json"}
+    assert {p.name for p in events_dir.iterdir()} == {"first.tsv", "second.tsv"}
+    assert "first.csv:" in capsys.readouterr().out
+    assert first.exists() and second.exists()
+
+
+def test_batch_directory_fail_on_artifact(tmp_path):
+    write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"], name="first.csv")
+    code = main(["scan", str(tmp_path), "--sfreq", str(SFREQ), "--fail-on-artifact", "--quiet"])
+    assert code == 1
+
+
+def test_batch_directory_without_supported_files(tmp_path, capsys):
+    (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
+    code = main(["scan", str(tmp_path), "--quiet"])
+    assert code == 2
+    assert "no supported recordings" in capsys.readouterr().err
+
+
+def test_report_command_writes_html(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    out = tmp_path / "report.html"
+    code = main(["report", str(path), "--sfreq", str(SFREQ), "-o", str(out), "--quiet"])
+    assert code == 0
+    text = out.read_text(encoding="utf-8")
+    assert "NiX report" in text and "<svg" in text
+
+
+def test_eval_command_prints_table(tmp_path, capsys):
+    path = write_csv(tmp_path, blink_recording(duration=12.0), ["Fp1", "Cz"])
+    code = main(["eval", str(path), "--sfreq", str(SFREQ), "--seed", "1"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "confidence calibration" in out
+    assert "eye" in out
+
+
+def test_eval_command_json_output(tmp_path, capsys):
+    path = write_csv(tmp_path, blink_recording(duration=12.0), ["Fp1", "Cz"])
+    code = main(["eval", str(path), "--sfreq", str(SFREQ), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["seed"] == 0
+    assert isinstance(payload["families"], list)
+
+
+def test_invalid_confidence_is_rejected(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    with pytest.raises(SystemExit) as excinfo:
+        main(["scan", str(path), "--sfreq", str(SFREQ), "--min-confidence", "1.5"])
+    assert excinfo.value.code == 2

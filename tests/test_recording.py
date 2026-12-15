@@ -73,6 +73,34 @@ def test_select_unknown_channel():
         rec.select(["zzz"])
 
 
+def test_slice_extracts_samples_and_keeps_metadata():
+    data = np.arange(20, dtype=float).reshape(2, 10)
+    rec = Recording(data=data, sfreq=10, channel_names=("a", "b"), unit="mV")
+    sliced = rec.slice(0.2, 0.6)
+    assert sliced.n_samples == 4
+    assert sliced.sfreq == 10
+    assert sliced.channel_names == ("a", "b")
+    assert sliced.unit == "mV"
+    np.testing.assert_allclose(sliced.data, data[:, 2:6])
+
+
+def test_slice_defaults_to_end_and_clamps_stop():
+    data = np.zeros((1, 10))
+    rec = Recording(data=data, sfreq=10, channel_names=("a",))
+    assert rec.slice(0.5).n_samples == 5
+    assert rec.slice(0.5, 99.0).n_samples == 5
+
+
+def test_slice_rejects_invalid_bounds():
+    rec = Recording(data=np.zeros((1, 10)), sfreq=10, channel_names=("a",))
+    with pytest.raises(ValueError, match="non-negative"):
+        rec.slice(-1.0)
+    with pytest.raises(ValueError, match="greater than"):
+        rec.slice(0.5, 0.5)
+    with pytest.raises(ValueError, match="no samples"):
+        rec.slice(1.01, 1.02)
+
+
 def test_data_is_copied_to_float64():
     rec = Recording(data=np.ones((1, 4), dtype=np.int16), sfreq=10, channel_names=("a",))
     assert rec.data.dtype == np.float64

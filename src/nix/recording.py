@@ -78,3 +78,22 @@ class Recording:
             channel_names=tuple(self.channel_names[i] for i in idx),
             unit=self.unit,
         )
+
+    def slice(self, start_s: float, stop_s: float | None = None) -> Recording:
+        """Return a time slice; label times are then relative to ``start_s``."""
+        start_s = float(start_s)
+        if not np.isfinite(start_s) or start_s < 0:
+            raise ValueError(f"start_s must be a non-negative number, got {start_s!r}")
+        stop_s = self.duration if stop_s is None else float(stop_s)
+        if not np.isfinite(stop_s) or stop_s <= start_s:
+            raise ValueError(f"stop_s must be greater than start_s, got {stop_s!r}")
+        first = int(round(start_s * self.sfreq))
+        last = min(self.n_samples, int(round(stop_s * self.sfreq)))
+        if first >= last:
+            raise ValueError(f"slice [{start_s}, {stop_s}] s contains no samples")
+        return Recording(
+            data=self.data[:, first:last],
+            sfreq=self.sfreq,
+            channel_names=self.channel_names,
+            unit=self.unit,
+        )

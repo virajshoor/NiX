@@ -6,6 +6,9 @@ merged, time-sorted labels. Detection never modifies the input recording.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from nix.detect.config import DetectorConfig, EyeConfig, FaultConfig, MotionConfig, MuscleConfig
 from nix.detect.eye import detect_eye
 from nix.detect.faults import detect_faults
@@ -14,7 +17,8 @@ from nix.detect.muscle import detect_muscle
 from nix.labels import FAMILIES, ArtifactLabel, merge_labels
 from nix.recording import Recording
 
-_DETECTORS = {
+_Detector = Callable[[Recording, Any], list[ArtifactLabel]]
+_DETECTORS: dict[str, _Detector] = {
     "eye": detect_eye,
     "muscle": detect_muscle,
     "motion": detect_motion,

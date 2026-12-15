@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-FORMATS: tuple[str, ...] = ("csv", "tsv", "npy", "npz", "edf", "bdf", "mat")
+FORMATS: tuple[str, ...] = ("csv", "tsv", "npy", "npz", "edf", "bdf", "mat", "set", "fif")
 
 _EXTENSION_MAP: dict[str, str] = {
     ".csv": "csv",
@@ -17,6 +17,8 @@ _EXTENSION_MAP: dict[str, str] = {
     ".edf": "edf",
     ".bdf": "bdf",
     ".mat": "mat",
+    ".set": "set",
+    ".fif": "fif",
 }
 
 

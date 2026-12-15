@@ -10,7 +10,12 @@ from __future__ import annotations
 import numpy as np
 
 from nix.detect.config import FaultConfig
-from nix.detect.utils import EPS, band_power, clip_confidence, robust_sigma, welch_psd
+from nix.detect.utils import (
+    EPS,
+    clip_confidence,
+    robust_sigma,
+    window_band_powers,
+)
 from nix.labels import ArtifactLabel
 from nix.recording import Recording
 
@@ -49,14 +54,21 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
     nyquist = rec.sfreq / 2.0
     noise_high = min(config.noise_band_hz[1], 0.9 * nyquist)
     noise_low = min(config.noise_band_hz[0], 0.8 * noise_high)
-    hf_ratios = np.zeros(rec.n_channels)
+    hf_fractions = np.zeros(rec.n_channels)
     if noise_high > noise_low + 1.0:
-        # One multi-channel Welch call instead of one per channel.
-        freqs, psd = welch_psd(data.T, rec.sfreq)
-        total = band_power(freqs, psd, 1.0, noise_high)
-        high = band_power(freqs, psd, noise_low, noise_high)
-        hf_ratios = high / np.maximum(total, EPS)
-    median_hf_ratio = float(np.median(hf_ratios)) if hf_ratios.size else 0.0
+        # Sustained noise must be present in most windows; a short EMG burst
+        # averaged over the whole recording should not label the channel.
+        _, window_ratios, _ = window_band_powers(
+            data,
+            rec.sfreq,
+            band=(noise_low, noise_high),
+            reference=(1.0, noise_high),
+            window_s=config.noise_window_s,
+            hop_s=config.noise_window_s / 2.0,
+        )
+        if window_ratios.size:
+            hf_fractions = np.mean(window_ratios > config.noise_ratio, axis=0)
+    median_hf_fraction = float(np.median(hf_fractions)) if hf_fractions.size else 0.0
 
     ptp = np.ptp(data, axis=1)
     max_frac = np.mean(data == data.max(axis=1, keepdims=True), axis=1)
@@ -69,6 +81,13 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
     residual = data - (intercepts[:, np.newaxis] + slopes[:, np.newaxis] * times)
     residual_sigmas = np.asarray(robust_sigma(residual, axis=1), dtype=np.float64)
     residual_sigmas = np.atleast_1d(residual_sigmas)
+    total_variances = np.var(data, axis=1)
+    residual_variances = np.var(residual, axis=1)
+    r_squared = np.where(
+        total_variances > EPS,
+        1.0 - residual_variances / np.maximum(total_variances, EPS),
+        0.0,
+    )
 
     labels: list[ArtifactLabel] = []
     for index, name in enumerate(rec.channel_names):
@@ -106,7 +125,10 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
         # A perfectly linear channel has zero residual sigma; use EPS as the
         # scale so a pure ramp still counts as drift instead of dividing by zero.
         drift_scale = max(residual_sigma, EPS)
-        if trend_amplitude > config.drift_sigmas * drift_scale:
+        drift_r2 = float(r_squared[index])
+        # A step (electrode pop) also has a non-zero slope, but a linear trend
+        # explains it poorly. Drift should be gradual, so require a good fit.
+        if trend_amplitude > config.drift_sigmas * drift_scale and drift_r2 >= config.drift_min_r2:
             labels.append(
                 _label(
                     rec,
@@ -116,6 +138,7 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
                     {
                         "trend_amplitude": round(trend_amplitude, 4),
                         "residual_sigma": round(residual_sigma, 4),
+                        "r_squared": round(drift_r2, 4),
                     },
                 )
             )
@@ -132,20 +155,20 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
             )
 
         if noise_high > noise_low + 1.0:
-            ratio = float(hf_ratios[index])
+            fraction = float(hf_fractions[index])
             # A channel is noisy relative to the rest of the montage, not just
             # in absolute terms: montages differ widely in baseline spectrum.
-            relative = ratio > 2.0 * median_hf_ratio if rec.n_channels >= 3 else True
-            if ratio > config.noise_ratio and relative:
+            relative = fraction > 2.0 * median_hf_fraction if rec.n_channels >= 3 else True
+            if fraction >= config.noise_min_fraction and relative:
                 labels.append(
                     _label(
                         rec,
                         "high_frequency_noise",
                         name,
-                        clip_confidence(ratio / (2.0 * config.noise_ratio)),
+                        clip_confidence(fraction / (2.0 * config.noise_min_fraction)),
                         {
-                            "hf_ratio": round(ratio, 4),
-                            "median_hf_ratio": round(median_hf_ratio, 4),
+                            "hf_fraction": round(fraction, 4),
+                            "median_hf_fraction": round(median_hf_fraction, 4),
                             "band_hz": [round(noise_low, 3), round(noise_high, 3)],
                         },
                     )

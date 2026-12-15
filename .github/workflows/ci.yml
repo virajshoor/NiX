@@ -13,6 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -26,6 +39,20 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked --extra dev --extra docs
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
       - run: uv run pytest
+        if: matrix.python-version != '3.13'
+      - run: uv run pytest --cov=nix --cov-report=term-missing --cov-fail-under=90
+        if: matrix.python-version == '3.13'
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv build
+      - run: uv run --isolated --no-project --with ./dist/nix_eeg-*.whl nix --version
+      - run: uv run --isolated --no-project --with ./dist/nix_eeg-*.whl nix scan examples/data/S001R01.edf --quiet

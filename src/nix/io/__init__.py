@@ -11,6 +11,8 @@ from pathlib import Path
 
 from nix.io.base import FORMATS, detect_format
 from nix.io.edf import read_edf
+from nix.io.eeglab import read_eeglab
+from nix.io.fif import read_fif
 from nix.io.mat import read_mat
 from nix.io.numpy_io import read_numpy
 from nix.io.text import read_text
@@ -49,6 +51,10 @@ def read_recording(
         return read_edf(path, channel_names=channel_names)
     if fmt == "mat":
         return read_mat(path, variable=variable, sfreq=sfreq, channel_names=channel_names)
+    if fmt == "set":
+        return read_eeglab(path, sfreq=sfreq, channel_names=channel_names)
+    if fmt == "fif":
+        return read_fif(path, channel_names=channel_names)
     raise ValueError(f"unsupported format {fmt!r}; expected one of {FORMATS}")
 
 
@@ -56,6 +62,8 @@ __all__ = [
     "FORMATS",
     "detect_format",
     "read_edf",
+    "read_eeglab",
+    "read_fif",
     "read_mat",
     "read_numpy",
     "read_recording",
