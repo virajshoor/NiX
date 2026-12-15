@@ -1,0 +1,87 @@
+"""Artifact detection entry point.
+
+Runs the rule-based detectors selected by :class:`DetectorConfig` and returns
+merged, time-sorted labels. Detection never modifies the input recording.
+"""
+
+from __future__ import annotations
+
+from nix.detect.config import DetectorConfig, EyeConfig, FaultConfig, MotionConfig, MuscleConfig
+from nix.detect.eye import detect_eye
+from nix.detect.faults import detect_faults
+from nix.detect.motion import detect_motion
+from nix.detect.muscle import detect_muscle
+from nix.labels import FAMILIES, ArtifactLabel, merge_labels
+from nix.recording import Recording
+
+_DETECTORS = {
+    "eye": detect_eye,
+    "muscle": detect_muscle,
+    "motion": detect_motion,
+    "fault": detect_faults,
+}
+
+_EXPLANATION_TOLERANCE_S = 0.05
+
+
+def _overlaps(a: ArtifactLabel, b: ArtifactLabel, tolerance: float) -> bool:
+    return a.start <= b.end + tolerance and b.start <= a.end + tolerance
+
+
+def suppress_explained(labels: list[ArtifactLabel]) -> list[ArtifactLabel]:
+    """Drop motion labels that a blink already explains.
+
+    Blink onsets and offsets are steep enough to look like electrode pops. When
+    a motion label overlaps an eye label on a shared channel, the eye label is
+    the simpler explanation and the motion label is discarded.
+    """
+    eyes = [lab for lab in labels if lab.family == "eye"]
+    kept = []
+    for lab in labels:
+        if lab.family == "motion" and any(
+            _overlaps(lab, eye, _EXPLANATION_TOLERANCE_S) and set(lab.channels) & set(eye.channels)
+            for eye in eyes
+        ):
+            continue
+        kept.append(lab)
+    return kept
+
+
+def detect_artifacts(
+    rec: Recording,
+    config: DetectorConfig | None = None,
+    *,
+    families: tuple[str, ...] | list[str] | None = None,
+    merge: bool = True,
+) -> list[ArtifactLabel]:
+    """Detect artifacts in ``rec`` and return labels sorted by start time.
+
+    ``families`` restricts detection to a subset of ``eye``, ``muscle``,
+    ``motion``, and ``fault``.
+    """
+    config = config or DetectorConfig()
+    selected = tuple(families) if families is not None else config.families
+    unknown = [f for f in selected if f not in FAMILIES]
+    if unknown:
+        raise ValueError(f"unknown families {unknown}; expected a subset of {FAMILIES}")
+
+    labels: list[ArtifactLabel] = []
+    for family in selected:
+        detector = _DETECTORS[family]
+        labels.extend(detector(rec, getattr(config, family)))
+
+    labels = suppress_explained(labels)
+    if merge:
+        labels = merge_labels(labels, max_gap=config.merge_gap_s)
+    return sorted(labels, key=lambda lab: (lab.start, lab.family, lab.kind))
+
+
+__all__ = [
+    "DetectorConfig",
+    "EyeConfig",
+    "FaultConfig",
+    "MotionConfig",
+    "MuscleConfig",
+    "detect_artifacts",
+    "suppress_explained",
+]
