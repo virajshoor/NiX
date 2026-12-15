@@ -7,6 +7,8 @@ prototype; interfaces may change between minor versions.
 
 ### Added
 
+- **MIT license**, so the project and forks can be used, modified, and
+  redistributed freely, including commercially, with attribution.
 - **Validation harness** (`nix eval`): injects known blinks, EMG bursts, steps,
   and channel faults into a recording, then reports per-family precision,
   recall, F1, detection latency, confidence Brier score, and ECE. Baseline

@@ -6,6 +6,7 @@
   <p>
     <img src="https://img.shields.io/badge/status-early%20prototype-7C3AED?style=flat-square" alt="Status: early prototype">
     <img src="https://img.shields.io/badge/version-0.2.0-0F766E?style=flat-square" alt="Version 0.2.0">
+    <img src="https://img.shields.io/badge/license-MIT-16A34A?style=flat-square" alt="License: MIT">
     <img src="https://img.shields.io/badge/modality-EEG-0891B2?style=flat-square" alt="Modality: EEG">
     <img src="https://img.shields.io/badge/primary%20output-artifact%20labels-334155?style=flat-square" alt="Primary output: artifact labels">
   </p>
@@ -428,6 +429,16 @@ uv sync --extra dev --extra docs
 uv run python scripts/render_readme_figure.py
 ```
 
+## License
+
+NiX is released under the **MIT License** — see [`LICENSE`](./LICENSE).
+
+MIT is deliberately permissive: you can use, copy, modify, merge, publish,
+distribute, sublicense, and sell the software, including commercially and in
+closed-source forks. The only condition is that the copyright notice and
+permission notice are included in copies or substantial portions of the
+software. There is no warranty.
+
 ## Project status
 
 | Project fact | Status |
@@ -438,6 +449,7 @@ uv run python scripts/render_readme_figure.py
 | Primary audience | BCI developers, neuroscience labs, and BCI researchers |
 | Intended use | General-purpose preprocessing and artifact awareness |
 | Primary output | Artifact labels (JSON) |
+| License | MIT |
 | Detection method | Rule-based signal processing (documented thresholds) |
 | Validation | Semi-synthetic harness (`nix eval`); no annotated benchmark |
 
