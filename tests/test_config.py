@@ -50,6 +50,21 @@ def test_config_files_round_trip(tmp_path):
     assert payload["families"] == ["motion"]
 
 
+def test_negative_merge_gap_is_rejected():
+    with pytest.raises(ValueError, match="merge_gap_s"):
+        DetectorConfig(merge_gap_s=-0.1)
+
+
+def test_config_from_dict_without_optional_sections():
+    config = DetectorConfig.from_dict({})
+    assert config == DetectorConfig()
+
+
+def test_config_from_dict_accepts_a_single_family_string():
+    config = DetectorConfig.from_dict({"families": "eye"})
+    assert config.families == ("eye",)
+
+
 def test_load_config_rejects_invalid_json(tmp_path):
     path = tmp_path / "config.json"
     path.write_text("{not json", encoding="utf-8")

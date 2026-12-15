@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from nix.detect.config import DetectorConfig, EyeConfig
 from nix.labels import ArtifactLabel, labels_from_json, labels_to_json, merge_labels
+from nix.recording import Recording
 
 _FAMILIES = st.sampled_from(["eye", "muscle", "motion", "fault"])
 _KINDS = st.sampled_from(["blink", "emg", "jump", "flat"])
@@ -73,3 +76,22 @@ def test_json_round_trip_is_lossless(inputs):
 def test_merge_rejects_negative_gap(gap):
     with pytest.raises(ValueError, match="max_gap"):
         merge_labels([], max_gap=gap)
+
+
+@given(st.integers(min_value=2, max_value=100), st.integers(min_value=0, max_value=99))
+def test_slice_keeps_the_requested_samples(n_samples, first):
+    first = min(first, n_samples - 1)
+    data = np.zeros((1, n_samples))
+    rec = Recording(data=data, sfreq=10.0, channel_names=("a",))
+    sliced = rec.slice(first / 10.0)
+    assert sliced.n_samples == n_samples - first
+    assert sliced.duration == pytest.approx(sliced.n_samples / 10.0)
+
+
+@given(
+    st.floats(min_value=0.0, max_value=20.0, allow_nan=False, allow_infinity=False),
+    st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
+)
+def test_detector_config_round_trips(sigma_threshold, merge_gap_s):
+    config = DetectorConfig(eye=EyeConfig(sigma_threshold=sigma_threshold), merge_gap_s=merge_gap_s)
+    assert DetectorConfig.from_dict(config.to_dict()) == config

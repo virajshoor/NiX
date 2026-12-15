@@ -70,6 +70,19 @@ def test_json_is_sorted_and_numpy_safe():
     assert payload[0]["evidence"]["channels"] == ["Fp1"]
 
 
+def test_json_falls_back_to_string_for_unknown_evidence_types():
+    lab = label(evidence={"custom": object()})
+    payload = json.loads(labels_to_json([lab]))
+    assert payload[0]["evidence"]["custom"].startswith("<object object at")
+
+
+def test_from_dict_defaults_evidence_to_empty():
+    payload = label().to_dict()
+    payload.pop("evidence")
+    restored = ArtifactLabel.from_dict(payload)
+    assert restored.evidence == {}
+
+
 def test_labels_from_json_rejects_object():
     with pytest.raises(ValueError, match="array"):
         labels_from_json("{}")

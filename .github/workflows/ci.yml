@@ -41,7 +41,7 @@ jobs:
       - run: uv sync --locked --extra dev --extra docs
       - run: uv run pytest
         if: matrix.python-version != '3.13'
-      - run: uv run pytest --cov=nix --cov-report=term-missing --cov-fail-under=90
+      - run: uv run pytest --cov=nix --cov-report=term-missing --cov-fail-under=95
         if: matrix.python-version == '3.13'
 
   package:
