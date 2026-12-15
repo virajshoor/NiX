@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import butter, sosfilt, sosfiltfilt, welch
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy.signal import butter, get_window, sosfilt, sosfiltfilt, welch
 
 EPS = 1e-12
 
@@ -33,10 +34,12 @@ def lowpass(x: np.ndarray, sfreq: float, cutoff: float, order: int = 4) -> np.nd
 
 
 def bandpass(x: np.ndarray, sfreq: float, low: float, high: float, order: int = 4) -> np.ndarray:
-    sos = _sos(sfreq, high, "bandpass", order)
     if low <= 0:
         return lowpass(x, sfreq, high, order)
-    sos = butter(order, [low / (sfreq / 2), high / (sfreq / 2)], btype="bandpass", output="sos")
+    nyquist = sfreq / 2.0
+    if high >= nyquist:
+        raise ValueError(f"cutoff {high} Hz is at or above Nyquist ({nyquist} Hz)")
+    sos = butter(order, [low / nyquist, high / nyquist], btype="bandpass", output="sos")
     try:
         return sosfiltfilt(sos, x, axis=-1)
     except ValueError:
@@ -74,6 +77,22 @@ def window_starts(n_samples: int, window: int, hop: int) -> np.ndarray:
     return np.arange(0, n_samples - window + 1, hop, dtype=int)
 
 
+def _trapezoid_weights(freqs: np.ndarray, low: float, high: float) -> np.ndarray:
+    """Weights that reproduce ``np.trapezoid(psd[mask], freqs[mask])`` as a dot product."""
+    mask = (freqs >= low) & (freqs <= high)
+    weights = np.zeros_like(freqs)
+    selected = freqs[mask]
+    if selected.size < 2:
+        return weights
+    edges = np.diff(selected) / 2.0
+    local = np.empty_like(selected)
+    local[0] = edges[0]
+    local[-1] = edges[-1]
+    local[1:-1] = edges[:-1] + edges[1:]
+    weights[mask] = local
+    return weights
+
+
 def window_band_powers(
     data: np.ndarray,
     sfreq: float,
@@ -87,38 +106,49 @@ def window_band_powers(
 
     Returns ``(times, ratios, powers)`` where ``ratios`` and ``powers`` are
     shaped ``(n_windows, n_channels)`` and ``times`` holds window start times.
+
+    The windows are transformed in batches with a single batched FFT rather than
+    one ``scipy.signal.welch`` call per window; the result is numerically
+    identical to Welch's method with one Hann-windowed segment per window.
     """
     n_channels, n_samples = data.shape
     window = max(8, int(round(window_s * sfreq)))
     hop = max(1, int(round(hop_s * sfreq)))
+    window = min(window, n_samples)
     starts = window_starts(n_samples, window, hop)
-    ratios = np.zeros((len(starts), n_channels))
+    times = starts / sfreq
     powers = np.zeros((len(starts), n_channels))
-    times = np.zeros(len(starts))
-    for i, start in enumerate(starts):
-        segment = data[:, start : start + window].T
-        freqs, psd = welch_psd(segment, sfreq)
-        power = band_power(freqs, psd, *band)
-        reference_power = band_power(freqs, psd, *reference)
-        powers[i, :] = power
-        ratios[i, :] = power / np.maximum(reference_power, EPS)
-        times[i] = start / sfreq
+    ratios = np.zeros((len(starts), n_channels))
+    if starts.size == 0 or n_channels == 0:
+        return times, ratios, powers
+
+    win = get_window("hann", window, fftbins=True)
+    scale = sfreq * float(np.sum(win**2))
+    freqs = np.fft.rfftfreq(window, 1.0 / sfreq)
+    band_weights = _trapezoid_weights(freqs, *band)
+    reference_weights = _trapezoid_weights(freqs, *reference)
+    if not band_weights.any() or not reference_weights.any():
+        return times, ratios, powers
+
+    views = sliding_window_view(data, window, axis=1)
+    n_freqs = freqs.size
+    # Keep each FFT batch around 32 MiB so long recordings stay cache-friendly.
+    chunk = max(1, (32 * 1024 * 1024) // (8 * n_freqs * n_channels))
+    for begin in range(0, starts.size, chunk):
+        block = starts[begin : begin + chunk]
+        segments = views[:, block, :].transpose(1, 2, 0)
+        centred = segments - segments.mean(axis=1, keepdims=True)
+        spectrum = np.fft.rfft(centred * win[None, :, None], axis=1)
+        psd = (spectrum.real**2 + spectrum.imag**2) / scale
+        # One-sided density: double every bin except DC and (for even lengths) Nyquist.
+        psd[:, 1:-1, :] *= 2.0
+        if window % 2:
+            psd[:, -1, :] *= 2.0
+        stop = begin + len(block)
+        powers[begin:stop] = np.tensordot(psd, band_weights, axes=([1], [0]))
+        reference_power = np.tensordot(psd, reference_weights, axes=([1], [0]))
+        ratios[begin:stop] = powers[begin:stop] / np.maximum(reference_power, EPS)
     return times, ratios, powers
-
-
-def merge_spans(spans: list[tuple[float, float]], max_gap: float) -> list[tuple[float, float]]:
-    """Merge overlapping or near-adjacent ``(start, end)`` spans."""
-    if not spans:
-        return []
-    ordered = sorted(spans)
-    merged = [ordered[0]]
-    for start, end in ordered[1:]:
-        last_start, last_end = merged[-1]
-        if start - last_end <= max_gap:
-            merged[-1] = (last_start, max(last_end, end))
-        else:
-            merged.append((start, end))
-    return merged
 
 
 def clip_confidence(value: float) -> float:

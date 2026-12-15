@@ -124,6 +124,15 @@ def test_output_directories_are_created(tmp_path):
     assert out.exists()
 
 
+def test_output_write_failure_is_an_input_error(tmp_path, capsys):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    out = tmp_path / "a_directory"
+    out.mkdir()
+    code = main(["scan", str(path), "--sfreq", str(SFREQ), "-o", str(out)])
+    assert code == 2
+    assert "cannot write" in capsys.readouterr().err
+
+
 def test_format_override(tmp_path):
     path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"], name="rec.dat")
     code = main(["scan", str(path), "--sfreq", str(SFREQ), "--format", "csv", "--quiet"])

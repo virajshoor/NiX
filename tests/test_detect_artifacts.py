@@ -38,6 +38,12 @@ def test_family_filter_restricts_detection():
     assert {lab.family for lab in labels} == {"motion"}
 
 
+def test_family_filter_accepts_a_single_string():
+    labels = detect_artifacts(artifact_rich_recording(), families="motion")
+    assert labels
+    assert {lab.family for lab in labels} == {"motion"}
+
+
 def test_unknown_family_raises():
     with pytest.raises(ValueError, match="unknown families"):
         detect_artifacts(artifact_rich_recording(), families=("cardiac",))
@@ -72,6 +78,17 @@ def test_eye_config_is_passed_through():
     config = DetectorConfig(eye=EyeConfig(channels=("Cz",)), families=("eye",))
     labels = detect_artifacts(artifact_rich_recording(), config)
     assert all(lab.channels == ("Cz",) for lab in labels)
+
+
+def test_eye_config_accepts_a_single_channel_string():
+    config = DetectorConfig(eye=EyeConfig(channels="Cz"), families=("eye",))
+    labels = detect_artifacts(artifact_rich_recording(), config)
+    assert all(lab.channels == ("Cz",) for lab in labels)
+
+
+def test_detector_config_accepts_a_single_family_string():
+    config = DetectorConfig(families="fault")
+    assert config.families == ("fault",)
 
 
 def test_empty_recording_rejected_by_schema():

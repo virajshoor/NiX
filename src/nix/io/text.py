@@ -77,7 +77,12 @@ def read_text(
     path = Path(path)
     header, table = _parse_table(_split_lines(path.read_text(encoding="utf-8-sig")), delimiter)
 
-    names: list[str] | None = list(channel_names) if channel_names is not None else None
+    if channel_names is None:
+        names: list[str] | None = None
+    elif isinstance(channel_names, str):
+        names = [channel_names]
+    else:
+        names = list(channel_names)
     times: np.ndarray | None = None
     if header is not None:
         normalized = [h.strip().lower() for h in header]
@@ -86,7 +91,7 @@ def read_text(
             header = header[1:]
             table = table[:, 1:]
         if names is None:
-            names = [h.strip() for h in header]
+            names = [h.strip() or f"ch{i}" for i, h in enumerate(header)]
     elif names is None:
         names = [f"ch{i}" for i in range(table.shape[1])]
 

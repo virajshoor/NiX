@@ -42,6 +42,14 @@ def test_drift_detected():
     assert "drift" in kinds(labels, "Pz")
 
 
+def test_perfect_linear_ramp_is_drift_not_a_crash():
+    data = background()
+    t = np.arange(data.shape[1]) / SFREQ
+    data[3] = 200.0 * t / t[-1]
+    labels = detect_faults(make_recording(data))
+    assert "drift" in kinds(labels, "Pz")
+
+
 def test_high_frequency_noise_detected():
     rng = np.random.default_rng(0)
     data = background()

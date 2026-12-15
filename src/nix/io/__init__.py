@@ -1,8 +1,8 @@
 """Input adapters.
 
-Supported today: delimited text (CSV/TSV), NumPy ``.npy``/``.npz``, and
-EDF/BDF. Each adapter returns a :class:`nix.recording.Recording` and never
-mutates the source file.
+Supported today: delimited text (CSV/TSV), NumPy ``.npy``/``.npz``, EDF/BDF,
+and MATLAB ``.mat`` (v4-v7). Each adapter returns a
+:class:`nix.recording.Recording` and never mutates the source file.
 """
 
 from __future__ import annotations

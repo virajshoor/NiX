@@ -75,6 +75,20 @@ def test_labels_from_json_rejects_object():
         labels_from_json("{}")
 
 
+def test_single_channel_string_is_not_split_into_characters():
+    lab = label(channels="Fp1")
+    assert lab.channels == ("Fp1",)
+
+
+def test_merge_long_chain_collapses_to_one_label():
+    labels = [label(start=float(i), end=float(i) + 0.5) for i in range(500)]
+    merged = merge_labels(labels, max_gap=0.6)
+    assert len(merged) == 1
+    assert merged[0].start == 0.0
+    assert merged[0].end == pytest.approx(499.5)
+    assert merged[0].evidence["merged_windows"] == 500
+
+
 def test_merge_joins_nearby_same_kind():
     first = label(start=1.0, end=1.2)
     second = label(start=1.3, end=1.5, confidence=0.9)
