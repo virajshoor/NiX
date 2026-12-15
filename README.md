@@ -11,6 +11,7 @@
 
   <p>
     <a href="#quick-start">Quick start</a> ·
+    <a href="#before-and-after-real-data">Before / after</a> ·
     <a href="#what-nix-does">What NiX does</a> ·
     <a href="#input-formats">Input formats</a> ·
     <a href="#label-schema">Label schema</a> ·
@@ -26,6 +27,30 @@
 <p align="center">
   <sub>Concept visualization using synthetic signals. The labels illustrate NiX's intended output; they are not model predictions or benchmark results.</sub>
 </p>
+
+## Before and after (real data)
+
+<p align="center">
+  <img src="./assets/nix-before-after.png" alt="Top panel: raw Fp1 EEG from a real PhysioNet recording with three blinks. Bottom panel: the same samples with NiX eye/blink labels shaded in violet and annotated with confidence." width="100%">
+</p>
+
+The top panel is **raw `Fp1` from a real recording** (PhysioNet EEG Motor
+Movement/Imagery, subject 1, eyes open; 64 channels at 160 Hz). The bottom
+panel shows the **same samples** with NiX's `eye/blink` labels shaded and
+annotated with their confidence.
+
+NiX does not clean, filter, or repair the signal, so “after” means *after
+labeling*, not after artifact removal. The waveform is identical in both
+panels; only the labels are added. This is the handoff the project is designed
+around: a downstream pipeline can review, exclude, or correct the flagged spans
+without NiX deciding for it.
+
+Regenerate the figure from the committed sample:
+
+```bash
+uv sync --extra docs
+uv run python scripts/render_readme_figure.py
+```
 
 > [!IMPORTANT]
 > NiX is an **early, rule-based prototype**. It reads real EDF/BDF, CSV/TSV, NumPy, and MATLAB recordings and emits inspectable artifact labels. The detectors are documented heuristics; they have **not** been validated against annotated artifacts and there are **no benchmark results**. Do not treat labels as clinical or scientific ground truth.
@@ -272,6 +297,13 @@ uv sync --extra dev
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
+```
+
+Documentation figures use the optional `docs` extra:
+
+```bash
+uv sync --extra dev --extra docs
+uv run python scripts/render_readme_figure.py
 ```
 
 ## Project status
