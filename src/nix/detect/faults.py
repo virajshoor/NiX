@@ -28,30 +28,55 @@ def _label(rec: Recording, kind: str, channel: str, confidence: float, evidence:
     )
 
 
+def _linear_trend(data: np.ndarray, times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-channel least-squares slope and intercept, vectorised over channels."""
+    centred = times - times.mean()
+    denominator = float(centred @ centred)
+    if denominator <= 0.0:
+        zeros = np.zeros(data.shape[0])
+        return zeros, zeros
+    slopes = data @ centred / denominator
+    intercepts = data.mean(axis=1) - slopes * times.mean()
+    return slopes, intercepts
+
+
 def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[ArtifactLabel]:
     config = config or FaultConfig()
-    stds = np.std(rec.data, axis=1)
+    data = rec.data
+    stds = np.std(data, axis=1)
     median_std = float(np.median(stds)) if stds.size else 0.0
-    labels: list[ArtifactLabel] = []
 
     nyquist = rec.sfreq / 2.0
     noise_high = min(config.noise_band_hz[1], 0.9 * nyquist)
     noise_low = min(config.noise_band_hz[0], 0.8 * noise_high)
     hf_ratios = np.zeros(rec.n_channels)
     if noise_high > noise_low + 1.0:
-        for index in range(rec.n_channels):
-            freqs, psd = welch_psd(rec.data[index][:, np.newaxis], rec.sfreq)
-            total = float(band_power(freqs, psd, 1.0, noise_high)[0])
-            high = float(band_power(freqs, psd, noise_low, noise_high)[0])
-            hf_ratios[index] = high / max(total, EPS)
+        # One multi-channel Welch call instead of one per channel.
+        freqs, psd = welch_psd(data.T, rec.sfreq)
+        total = band_power(freqs, psd, 1.0, noise_high)
+        high = band_power(freqs, psd, noise_low, noise_high)
+        hf_ratios = high / np.maximum(total, EPS)
     median_hf_ratio = float(np.median(hf_ratios)) if hf_ratios.size else 0.0
 
-    for index, name in enumerate(rec.channel_names):
-        x = rec.data[index]
-        ptp = float(np.ptp(x))
-        std = float(stds[index])
+    ptp = np.ptp(data, axis=1)
+    max_frac = np.mean(data == data.max(axis=1, keepdims=True), axis=1)
+    min_frac = np.mean(data == data.min(axis=1, keepdims=True), axis=1)
+    clip_fracs = np.maximum(max_frac, min_frac)
 
-        if ptp <= config.flat_ptp or (
+    times = rec.times
+    slopes, intercepts = _linear_trend(data, times)
+    trend_amplitudes = np.abs(slopes) * rec.duration
+    residual = data - (intercepts[:, np.newaxis] + slopes[:, np.newaxis] * times)
+    residual_sigmas = np.asarray(robust_sigma(residual, axis=1), dtype=np.float64)
+    residual_sigmas = np.atleast_1d(residual_sigmas)
+
+    labels: list[ArtifactLabel] = []
+    for index, name in enumerate(rec.channel_names):
+        ptp_value = float(ptp[index])
+        std = float(stds[index])
+        residual_sigma = float(residual_sigmas[index])
+
+        if ptp_value <= config.flat_ptp or (
             median_std > 0 and std < config.flat_relative_std * median_std
         ):
             labels.append(
@@ -60,14 +85,12 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
                     "flat",
                     name,
                     0.99,
-                    {"peak_to_peak": round(ptp, 6), "std": round(std, 6)},
+                    {"peak_to_peak": round(ptp_value, 6), "std": round(std, 6)},
                 )
             )
             continue
 
-        max_frac = float(np.mean(x == x.max()))
-        min_frac = float(np.mean(x == x.min()))
-        clip_frac = max(max_frac, min_frac)
+        clip_frac = float(clip_fracs[index])
         if clip_frac >= config.clip_fraction:
             labels.append(
                 _label(
@@ -79,18 +102,17 @@ def detect_faults(rec: Recording, config: FaultConfig | None = None) -> list[Art
                 )
             )
 
-        times = np.arange(rec.n_samples) / rec.sfreq
-        slope, intercept = np.polyfit(times, x, 1)
-        trend_amplitude = abs(float(slope)) * rec.duration
-        residual = x - (intercept + slope * times)
-        residual_sigma = float(robust_sigma(residual))
-        if residual_sigma > EPS and trend_amplitude > config.drift_sigmas * residual_sigma:
+        trend_amplitude = float(trend_amplitudes[index])
+        # A perfectly linear channel has zero residual sigma; use EPS as the
+        # scale so a pure ramp still counts as drift instead of dividing by zero.
+        drift_scale = max(residual_sigma, EPS)
+        if trend_amplitude > config.drift_sigmas * drift_scale:
             labels.append(
                 _label(
                     rec,
                     "drift",
                     name,
-                    clip_confidence(trend_amplitude / (4.0 * config.drift_sigmas * residual_sigma)),
+                    clip_confidence(trend_amplitude / (4.0 * config.drift_sigmas * drift_scale)),
                     {
                         "trend_amplitude": round(trend_amplitude, 4),
                         "residual_sigma": round(residual_sigma, 4),

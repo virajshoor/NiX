@@ -41,6 +41,11 @@ def test_rejects_name_count_mismatch():
         Recording(data=np.zeros((2, 10)), sfreq=10, channel_names=("a",))
 
 
+def test_single_channel_name_string_is_not_split():
+    rec = Recording(data=np.zeros((1, 10)), sfreq=10, channel_names="Fp1")
+    assert rec.channel_names == ("Fp1",)
+
+
 def test_rejects_duplicate_names():
     with pytest.raises(ValueError, match="unique"):
         Recording(data=np.zeros((2, 10)), sfreq=10, channel_names=("a", "a"))
@@ -52,6 +57,14 @@ def test_select_preserves_order_and_data():
     subset = rec.select(["b", "a"])
     assert subset.channel_names == ("b", "a")
     np.testing.assert_allclose(subset.data, data[::-1])
+
+
+def test_select_accepts_a_single_channel_name():
+    data = np.arange(20, dtype=float).reshape(2, 10)
+    rec = Recording(data=data, sfreq=10, channel_names=("a", "b"))
+    subset = rec.select("b")
+    assert subset.channel_names == ("b",)
+    np.testing.assert_allclose(subset.data, data[1:2])
 
 
 def test_select_unknown_channel():

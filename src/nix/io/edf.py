@@ -94,13 +94,13 @@ def _decode_int24(raw: np.ndarray) -> np.ndarray:
     return values
 
 
-def _read_digital(path: Path, header: dict, is_bdf: bool) -> np.ndarray:
+def _read_digital(blob: bytes, header: dict, is_bdf: bool) -> np.ndarray:
     bytes_per_sample = 3 if is_bdf else 2
     samples_per_record = header["samples_per_record"]
     record_samples = int(sum(samples_per_record))
     record_bytes = record_samples * bytes_per_sample
 
-    payload = path.read_bytes()[header["header_bytes"] :]
+    payload = blob[header["header_bytes"] :]
     n_records = header["n_records"]
     available = len(payload) // record_bytes if record_bytes else 0
     if n_records < 0:
@@ -126,7 +126,10 @@ def read_edf(
     """Read an EDF or BDF file into a :class:`Recording`."""
     path = Path(path)
     is_bdf = path.suffix.lower() == ".bdf"
-    header = _parse_header(path.read_bytes()[:65536])
+    # Read once: the header parser only inspects the first 256-byte blocks, but
+    # the data payload is needed in full anyway.
+    blob = path.read_bytes()
+    header = _parse_header(blob[:65536])
 
     if is_bdf and header["version"] != "255":
         raise ValueError("BDF files must use header version 255")
@@ -141,7 +144,7 @@ def read_edf(
         raise ValueError("channels have differing sampling rates, which NiX does not support yet")
     sfreq = sfreqs.pop()
 
-    digital = _read_digital(path, header, is_bdf)
+    digital = _read_digital(blob, header, is_bdf)
     n_records = digital.size // int(sum(header["samples_per_record"]))
     digital = digital.reshape(n_records, int(sum(header["samples_per_record"])))
 
@@ -165,8 +168,9 @@ def read_edf(
     data = np.vstack(channels)
     unit = header["phys_dim"][keep[0]].strip() or "uV"
     if channel_names is not None:
-        if len(channel_names) != data.shape[0]:
-            raise ValueError(f"got {len(channel_names)} channel names for {data.shape[0]} channels")
-        names = [str(n) for n in channel_names]
+        requested = [channel_names] if isinstance(channel_names, str) else list(channel_names)
+        if len(requested) != data.shape[0]:
+            raise ValueError(f"got {len(requested)} channel names for {data.shape[0]} channels")
+        names = [str(n) for n in requested]
 
     return Recording(data=data, sfreq=sfreq, channel_names=tuple(names), unit=unit)

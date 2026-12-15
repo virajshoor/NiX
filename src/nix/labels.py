@@ -12,6 +12,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
 FAMILIES: tuple[str, ...] = ("eye", "muscle", "motion", "fault")
 
 FAMILY_DESCRIPTIONS: dict[str, str] = {
@@ -49,7 +51,10 @@ class ArtifactLabel:
         start, end = float(self.start), float(self.end)
         if not (start >= 0 and end > start):
             raise ValueError(f"invalid span: start={start}, end={end}")
-        channels = tuple(str(c) for c in self.channels)
+        if isinstance(self.channels, str):
+            channels = (self.channels,)
+        else:
+            channels = tuple(str(c) for c in self.channels)
         if not channels:
             raise ValueError("a label must reference at least one channel")
         confidence = float(self.confidence)
@@ -93,8 +98,6 @@ class ArtifactLabel:
 
 def _jsonable(value: Any) -> Any:
     """Recursively convert numpy scalars/arrays and tuples into JSON-safe values."""
-    import numpy as np
-
     if isinstance(value, dict):
         return {str(k): _jsonable(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, np.ndarray)):
@@ -119,36 +122,33 @@ def merge_labels(labels: list[ArtifactLabel], *, max_gap: float = 0.15) -> list[
 
     ordered = sorted(labels, key=lambda lab: (lab.family, lab.kind, lab.start, lab.channels))
     merged: list[ArtifactLabel] = []
+    # Only the most recent label with a given key can accept a merge, so a
+    # dictionary replaces the quadratic scan over the output list.
+    latest: dict[tuple[str, str, tuple[str, ...]], int] = {}
     for label in ordered:
-        target = None
-        for existing in reversed(merged):
-            if (
-                existing.family == label.family
-                and existing.kind == label.kind
-                and existing.channels == label.channels
-                and label.start - existing.end <= max_gap
-                and label.start >= existing.start - max_gap
-            ):
-                target = existing
-                break
-        if target is None:
-            merged.append(label)
-            continue
-        evidence = dict(target.evidence)
-        evidence.update({k: v for k, v in label.evidence.items() if k not in evidence})
-        evidence["merged_windows"] = int(evidence.get("merged_windows", 1)) + int(
-            label.evidence.get("merged_windows", 1)
-        )
-        merged[merged.index(target)] = ArtifactLabel(
-            family=target.family,
-            kind=target.kind,
-            start=min(target.start, label.start),
-            end=max(target.end, label.end),
-            channels=target.channels,
-            confidence=max(target.confidence, label.confidence),
-            detector=target.detector,
-            evidence=evidence,
-        )
+        key = (label.family, label.kind, label.channels)
+        index = latest.get(key)
+        if index is not None:
+            target = merged[index]
+            if label.start - target.end <= max_gap and label.start >= target.start - max_gap:
+                evidence = dict(target.evidence)
+                evidence.update({k: v for k, v in label.evidence.items() if k not in evidence})
+                evidence["merged_windows"] = int(evidence.get("merged_windows", 1)) + int(
+                    label.evidence.get("merged_windows", 1)
+                )
+                merged[index] = ArtifactLabel(
+                    family=target.family,
+                    kind=target.kind,
+                    start=min(target.start, label.start),
+                    end=max(target.end, label.end),
+                    channels=target.channels,
+                    confidence=max(target.confidence, label.confidence),
+                    detector=target.detector,
+                    evidence=evidence,
+                )
+                continue
+        latest[key] = len(merged)
+        merged.append(label)
     return sorted(merged, key=lambda lab: (lab.start, lab.family, lab.kind))
 
 

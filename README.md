@@ -16,6 +16,7 @@
     <a href="#input-formats">Input formats</a> ·
     <a href="#label-schema">Label schema</a> ·
     <a href="#detection-approach">Detection</a> ·
+    <a href="#performance">Performance</a> ·
     <a href="#validation">Validation</a>
   </p>
 </div>
@@ -231,6 +232,22 @@ Two cross-family rules keep the output readable:
 These rules are heuristics. They are intentionally visible and tunable rather
 than hidden inside a cleaning step.
 
+## Performance
+
+Detection is linear in samples and vectorized across channels and windows.
+Measured with `scripts/benchmark.py` on an Apple Silicon laptop (Python 3.15,
+NumPy/SciPy wheels from `uv sync`):
+
+| Workload | Read | Detect |
+| --- | ---: | ---: |
+| `S001R01.edf` — 64 ch, 61 s | 1.6 ms | 42 ms |
+| `S001R03.edf` — 64 ch, 125 s | 3.1 ms | 84 ms |
+| `eeg_eye_state_60s.csv` — 14 ch, 60 s | 17 ms | 13 ms |
+| synthetic — 64 ch, 600 s | — | 0.64 s |
+
+These are runtime numbers only. Accuracy remains unmeasured; see
+[Validation](#validation).
+
 ## Outputs and current boundaries
 
 | Capability | Current position |
@@ -241,7 +258,8 @@ than hidden inside a cleaning step.
 | Cleaned or repaired recordings | Not an output; NiX never modifies the signal |
 | Plots and quality reports | Not implemented |
 | Installable package | `pip install -e .` / `uv sync`; no PyPI release |
-| Benchmarked performance | No benchmarks; see [Validation](#validation) |
+| Benchmarked accuracy | No accuracy benchmarks; see [Validation](#validation) |
+| Runtime benchmarks | `scripts/benchmark.py`; see [Performance](#performance) |
 
 ## Validation
 
@@ -261,6 +279,8 @@ What the repository does verify, in `tests/`:
    accuracy against annotations.
 4. **Schema invariants** — labels are time-sorted, in-bounds, reference real
    channels, and round-trip through JSON.
+5. **Numeric oracles** — the batched Welch window spectrum is checked against a
+   per-window SciPy implementation, and detectors must not mutate input data.
 
 Future evaluation should document dataset provenance and permissions,
 annotation procedures, train/validation/test separation, baselines, metrics
@@ -297,6 +317,7 @@ uv sync --extra dev
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
+uv run python scripts/benchmark.py
 ```
 
 Documentation figures use the optional `docs` extra:

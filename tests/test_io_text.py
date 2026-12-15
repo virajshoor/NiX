@@ -88,6 +88,18 @@ def test_channel_names_override_count_mismatch(tmp_path):
         read_recording(path, sfreq=10.0, channel_names=["only"])
 
 
+def test_empty_header_name_gets_a_generated_name(tmp_path):
+    path = write(tmp_path, "rec.csv", "a,\n1,2\n3,4\n")
+    rec = read_recording(path, sfreq=10.0)
+    assert rec.channel_names == ("a", "ch1")
+
+
+def test_single_channel_name_override_is_not_split(tmp_path):
+    path = write(tmp_path, "rec.csv", "1\n2\n")
+    rec = read_recording(path, sfreq=10.0, channel_names="Fp1")
+    assert rec.channel_names == ("Fp1",)
+
+
 def test_unknown_extension_raises(tmp_path):
     path = write(tmp_path, "rec.xyz", "a\n1\n")
     with pytest.raises(ValueError, match="cannot infer"):

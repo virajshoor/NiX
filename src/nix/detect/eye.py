@@ -8,7 +8,7 @@ channels that coincide in time are fused into one label.
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import find_peaks, peak_widths
+from scipy.signal import find_peaks
 
 from nix.detect.config import EyeConfig
 from nix.detect.utils import clip_confidence, lowpass, robust_sigma
@@ -44,7 +44,7 @@ def _channel_peaks(signal: np.ndarray, sfreq: float, config: EyeConfig, floor: f
         )
         if peaks.size == 0:
             continue
-        widths, _, _, _ = peak_widths(polarity * signal, peaks, rel_height=0.5)
+        widths = props["widths"]
         heights = props["peak_heights"]
         for peak, width, height in zip(peaks, widths, heights, strict=True):
             half = width / (2.0 * sfreq)
@@ -63,10 +63,12 @@ def _channel_peaks(signal: np.ndarray, sfreq: float, config: EyeConfig, floor: f
 
 def detect_eye(rec: Recording, config: EyeConfig | None = None) -> list[ArtifactLabel]:
     config = config or EyeConfig()
-    if config.channels is not None:
-        channels = tuple(config.channels)
-    else:
+    if config.channels is None:
         channels = select_frontal_channels(rec)
+    elif isinstance(config.channels, str):
+        channels = (config.channels,)
+    else:
+        channels = tuple(config.channels)
     subset = rec.select(list(channels))
 
     cutoff = min(config.lowpass_hz, 0.45 * rec.sfreq)

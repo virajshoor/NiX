@@ -69,6 +69,8 @@ class DetectorConfig:
     merge_gap_s: float = 0.15
 
     def __post_init__(self) -> None:
+        if isinstance(self.families, str):
+            object.__setattr__(self, "families", (self.families,))
         unknown = [f for f in self.families if f not in FAMILIES]
         if unknown:
             raise ValueError(f"unknown families {unknown}; expected a subset of {FAMILIES}")

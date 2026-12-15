@@ -24,10 +24,6 @@ _DETECTORS = {
 _EXPLANATION_TOLERANCE_S = 0.05
 
 
-def _overlaps(a: ArtifactLabel, b: ArtifactLabel, tolerance: float) -> bool:
-    return a.start <= b.end + tolerance and b.start <= a.end + tolerance
-
-
 def suppress_explained(labels: list[ArtifactLabel]) -> list[ArtifactLabel]:
     """Drop motion labels that a blink already explains.
 
@@ -36,11 +32,17 @@ def suppress_explained(labels: list[ArtifactLabel]) -> list[ArtifactLabel]:
     the simpler explanation and the motion label is discarded.
     """
     eyes = [lab for lab in labels if lab.family == "eye"]
+    eyes_by_channel: dict[str, list[tuple[float, float]]] = {}
+    for eye in eyes:
+        for channel in eye.channels:
+            eyes_by_channel.setdefault(channel, []).append((eye.start, eye.end))
     kept = []
     for lab in labels:
         if lab.family == "motion" and any(
-            _overlaps(lab, eye, _EXPLANATION_TOLERANCE_S) and set(lab.channels) & set(eye.channels)
-            for eye in eyes
+            lab.start <= end + _EXPLANATION_TOLERANCE_S
+            and start <= lab.end + _EXPLANATION_TOLERANCE_S
+            for channel in lab.channels
+            for start, end in eyes_by_channel.get(channel, ())
         ):
             continue
         kept.append(lab)
@@ -60,6 +62,8 @@ def detect_artifacts(
     ``motion``, and ``fault``.
     """
     config = config or DetectorConfig()
+    if isinstance(families, str):
+        families = (families,)
     selected = tuple(families) if families is not None else config.families
     unknown = [f for f in selected if f not in FAMILIES]
     if unknown:

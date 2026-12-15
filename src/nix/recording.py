@@ -31,7 +31,10 @@ class Recording:
         sfreq = float(self.sfreq)
         if not np.isfinite(sfreq) or sfreq <= 0:
             raise ValueError(f"sfreq must be a positive number, got {self.sfreq!r}")
-        names = tuple(str(n) for n in self.channel_names)
+        if isinstance(self.channel_names, str):
+            names = (self.channel_names,)
+        else:
+            names = tuple(str(n) for n in self.channel_names)
         if len(names) != data.shape[0]:
             raise ValueError(f"got {len(names)} channel names for {data.shape[0]} channels")
         if len(set(names)) != len(names):
@@ -64,8 +67,10 @@ class Recording:
         except ValueError:
             raise KeyError(f"unknown channel {name!r}; available: {self.channel_names}") from None
 
-    def select(self, names: tuple[str, ...] | list[str]) -> Recording:
+    def select(self, names: tuple[str, ...] | list[str] | str) -> Recording:
         """Return a new recording containing only ``names``, in that order."""
+        if isinstance(names, str):
+            names = (names,)
         idx = [self.channel_index(n) for n in names]
         return Recording(
             data=self.data[idx, :],

@@ -105,8 +105,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(labels_to_json(labels) + "\n", encoding="utf-8")
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(labels_to_json(labels) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"nix: error: cannot write {args.output}: {exc}", file=sys.stderr)
+            return 2
     if not args.quiet:
         _print_summary(rec, labels, sys.stdout)
         if args.output is not None:
