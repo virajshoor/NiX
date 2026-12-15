@@ -9,6 +9,9 @@ prototype; interfaces may change between minor versions.
 
 - **MIT license**, so the project and forks can be used, modified, and
   redistributed freely, including commercially, with attribution.
+- **Expanded test suite**: 300+ tests covering CLI, IO, detector, evaluation,
+  report, and interop error paths, raising coverage from 93% to 99%. CI now
+  enforces a 95% floor.
 - **Validation harness** (`nix eval`): injects known blinks, EMG bursts, steps,
   and channel faults into a recording, then reports per-family precision,
   recall, F1, detection latency, confidence Brier score, and ECE. Baseline
@@ -33,7 +36,7 @@ prototype; interfaces may change between minor versions.
   across most windows instead of a whole-recording average, so a short EMG
   burst no longer labels the channel as noisy. Drift requires a good linear
   fit (`drift_min_r2`), so a step is no longer reported as drift.
-- **Validation**: `mypy` and coverage gates (90%) in CI, plus a wheel
+- **Validation**: `mypy` and coverage gates (95%) in CI, plus a wheel
   build/install smoke test.
 - Version bumped to 0.2.0.
 

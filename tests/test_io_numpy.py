@@ -58,6 +58,13 @@ def test_npz_without_sfreq_raises(tmp_path):
         read_numpy(path)
 
 
+def test_npz_channel_names_override_stored_names(tmp_path):
+    path = tmp_path / "rec.npz"
+    np.savez(path, data=np.zeros((2, 5)), sfreq=250.0, channel_names=np.array(["a", "b"]))
+    rec = read_numpy(path, channel_names=["X", "Y"])
+    assert rec.channel_names == ("X", "Y")
+
+
 def test_npz_name_count_mismatch_raises(tmp_path):
     path = tmp_path / "rec.npz"
     np.savez(path, data=np.zeros((2, 5)), sfreq=250.0, channel_names=np.array(["a"]))
