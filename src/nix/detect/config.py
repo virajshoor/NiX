@@ -7,7 +7,10 @@ operating points.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any, get_type_hints
 
 from nix.labels import FAMILIES
 
@@ -28,6 +31,9 @@ class EyeConfig:
     min_duration_s: float = 0.08
     max_duration_s: float = 0.8
     cluster_s: float = 0.2
+    saccade_sigma_threshold: float = 6.0
+    saccade_min_duration_s: float = 0.12
+    saccade_max_duration_s: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -54,8 +60,11 @@ class FaultConfig:
     flat_ptp: float = 1e-6
     clip_fraction: float = 0.02
     drift_sigmas: float = 3.0
+    drift_min_r2: float = 0.8
     noise_ratio: float = 0.5
     noise_band_hz: tuple[float, float] = (20.0, 45.0)
+    noise_window_s: float = 1.0
+    noise_min_fraction: float = 0.6
     extreme_std_ratio: float = 20.0
 
 
@@ -76,3 +85,74 @@ class DetectorConfig:
             raise ValueError(f"unknown families {unknown}; expected a subset of {FAMILIES}")
         if self.merge_gap_s < 0:
             raise ValueError("merge_gap_s must be non-negative")
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable representation; round-trips through :meth:`from_dict`."""
+        return {
+            "families": list(self.families),
+            "merge_gap_s": self.merge_gap_s,
+            "eye": asdict(self.eye),
+            "muscle": asdict(self.muscle),
+            "motion": asdict(self.motion),
+            "fault": asdict(self.fault),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> DetectorConfig:
+        """Build a config from a JSON object, rejecting unknown keys."""
+        if not isinstance(payload, dict):
+            raise ValueError("config must be a JSON object")
+        allowed = {"families", "merge_gap_s", "eye", "muscle", "motion", "fault"}
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            raise ValueError(f"unknown config keys {unknown}; expected {sorted(allowed)}")
+        values = dict(payload)
+        nested: dict[str, Any] = {}
+        for key, config_cls in (
+            ("eye", EyeConfig),
+            ("muscle", MuscleConfig),
+            ("motion", MotionConfig),
+            ("fault", FaultConfig),
+        ):
+            if key in values:
+                section = values.pop(key)
+                if not isinstance(section, dict):
+                    raise ValueError(f"config section {key!r} must be an object")
+                nested[key] = _construct(config_cls, section)
+        if "families" in values and not isinstance(values["families"], str):
+            values["families"] = tuple(values["families"])
+        return cls(**values, **nested)
+
+
+def _construct(config_cls: type, values: dict[str, Any]) -> Any:
+    allowed = {f.name for f in fields(config_cls)}
+    unknown = sorted(set(values) - allowed)
+    if unknown:
+        raise ValueError(
+            f"unknown {config_cls.__name__} keys {unknown}; expected {sorted(allowed)}"
+        )
+    hints = get_type_hints(config_cls)
+    coerced = {}
+    for name, value in values.items():
+        if isinstance(value, list) and "tuple" in str(hints.get(name, "")):
+            value = tuple(value)
+        coerced[name] = value
+    return config_cls(**coerced)
+
+
+def load_config(path: str | Path) -> DetectorConfig:
+    """Read a :class:`DetectorConfig` from a JSON file."""
+    path = Path(path)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path.name} is not valid JSON: {exc}") from None
+    return DetectorConfig.from_dict(payload)
+
+
+def save_config(config: DetectorConfig, path: str | Path) -> Path:
+    """Write a :class:`DetectorConfig` as JSON."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path

@@ -34,9 +34,9 @@ def detect_motion(rec: Recording, config: MotionConfig | None = None) -> list[Ar
     candidates: list[dict] = []
     for channel_index, name in enumerate(rec.channel_names):
         indices = np.flatnonzero(z[channel_index] > config.z_threshold)
-        for group in _group_indices(indices, max_gap):
-            start = max(0.0, float(group[0]) / rec.sfreq)
-            end = min(rec.duration, (float(group[-1]) + 1.0) / rec.sfreq)
+        for index_group in _group_indices(indices, max_gap):
+            start = max(0.0, float(index_group[0]) / rec.sfreq)
+            end = min(rec.duration, (float(index_group[-1]) + 1.0) / rec.sfreq)
             if end <= start:
                 end = min(rec.duration, start + 1.0 / rec.sfreq)
             candidates.append(
@@ -44,7 +44,7 @@ def detect_motion(rec: Recording, config: MotionConfig | None = None) -> list[Ar
                     "channel": name,
                     "start": start,
                     "end": end,
-                    "peak_z": float(np.max(z[channel_index, group])),
+                    "peak_z": float(np.max(z[channel_index, index_group])),
                 }
             )
     if not candidates:

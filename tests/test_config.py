@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from nix.detect.config import DetectorConfig, EyeConfig, FaultConfig, load_config, save_config
+
+
+def test_config_round_trips_through_dict():
+    config = DetectorConfig(
+        eye=EyeConfig(sigma_threshold=6.5, channels=("Fp1", "Fp2")),
+        fault=FaultConfig(noise_band_hz=(25.0, 40.0)),
+        families=("eye", "fault"),
+        merge_gap_s=0.25,
+    )
+    restored = DetectorConfig.from_dict(config.to_dict())
+    assert restored == config
+
+
+def test_config_from_dict_accepts_json_lists_as_tuples():
+    config = DetectorConfig.from_dict(
+        {"families": ["eye"], "eye": {"channels": ["Fp1"]}, "fault": {"noise_band_hz": [20, 40]}}
+    )
+    assert config.families == ("eye",)
+    assert config.eye.channels == ("Fp1",)
+    assert config.fault.noise_band_hz == (20.0, 40.0)
+
+
+def test_config_from_dict_rejects_unknown_keys():
+    with pytest.raises(ValueError, match="unknown config keys"):
+        DetectorConfig.from_dict({"nonsense": 1})
+    with pytest.raises(ValueError, match="unknown EyeConfig keys"):
+        DetectorConfig.from_dict({"eye": {"nonsense": 1}})
+
+
+def test_config_from_dict_rejects_bad_shapes():
+    with pytest.raises(ValueError, match="JSON object"):
+        DetectorConfig.from_dict([])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must be an object"):
+        DetectorConfig.from_dict({"eye": 1})
+
+
+def test_config_files_round_trip(tmp_path):
+    config = DetectorConfig(families=("motion",))
+    path = save_config(config, tmp_path / "nested" / "config.json")
+    assert path.exists()
+    assert load_config(path) == config
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["families"] == ["motion"]
+
+
+def test_load_config_rejects_invalid_json(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        load_config(path)

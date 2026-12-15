@@ -112,12 +112,12 @@ def _read_digital(blob: bytes, header: dict, is_bdf: bool) -> np.ndarray:
     if n_records == 0:
         raise ValueError("EDF/BDF file contains no data records")
 
-    raw = np.frombuffer(payload[: n_records * record_bytes], dtype=np.uint8)
-    raw = raw.reshape(n_records, record_samples, bytes_per_sample)
-    raw = raw.reshape(-1, bytes_per_sample)
+    flat_bytes = np.frombuffer(payload[: n_records * record_bytes], dtype=np.uint8)
+    records = flat_bytes.reshape(n_records, record_samples, bytes_per_sample)
+    flat = records.reshape(-1, bytes_per_sample)
     if is_bdf:
-        return _decode_int24(raw)
-    return raw.view("<i2").astype(np.int32).ravel()
+        return _decode_int24(flat)
+    return flat.view("<i2").astype(np.int32).ravel()
 
 
 def read_edf(
