@@ -22,7 +22,7 @@ def test_pyproject_metadata_matches_package():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["license"] == "MIT"
     assert project["license-files"] == ["LICENSE"]
-    assert project["version"] == __version__ == "0.2.0"
+    assert project["version"] == __version__ == "1.0.0"
 
 
 def test_readme_links_to_the_license():

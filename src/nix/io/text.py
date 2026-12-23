@@ -49,6 +49,13 @@ def _parse_table(lines: list[str], delimiter: str | None) -> tuple[list[str] | N
         body = lines[1:]
     if not body:
         raise ValueError("file has a header but no data rows")
+    try:
+        arr = np.loadtxt(body, delimiter=delimiter, comments=None, dtype=np.float64, ndmin=2)
+        if header is not None and arr.shape[1] != len(header):
+            raise ValueError("column mismatch")
+        return header, arr
+    except ValueError:
+        pass
     rows = []
     for lineno, line in enumerate(body, start=2):
         fields = [f.strip() for f in line.split(delimiter)]

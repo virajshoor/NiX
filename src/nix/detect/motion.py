@@ -26,14 +26,15 @@ def detect_motion(rec: Recording, config: MotionConfig | None = None) -> list[Ar
     config = config or MotionConfig()
     if rec.n_samples < 3:
         return []
-    diff = np.diff(rec.data, axis=1)
-    sigma = np.maximum(robust_sigma(diff, axis=1), EPS)
-    z = np.abs(diff) / sigma[:, np.newaxis]
     max_gap = max(1, int(round(config.max_gap_s * rec.sfreq)))
 
     candidates: list[dict] = []
     for channel_index, name in enumerate(rec.channel_names):
-        indices = np.flatnonzero(z[channel_index] > config.z_threshold)
+        diff = np.diff(rec.data[channel_index])
+        sigma = max(float(robust_sigma(diff)), EPS)
+        np.abs(diff, out=diff)
+        diff /= sigma
+        indices = np.flatnonzero(diff > config.z_threshold)
         for index_group in _group_indices(indices, max_gap):
             start = max(0.0, float(index_group[0]) / rec.sfreq)
             end = min(rec.duration, (float(index_group[-1]) + 1.0) / rec.sfreq)
@@ -44,7 +45,7 @@ def detect_motion(rec: Recording, config: MotionConfig | None = None) -> list[Ar
                     "channel": name,
                     "start": start,
                     "end": end,
-                    "peak_z": float(np.max(z[channel_index, index_group])),
+                    "peak_z": float(np.max(diff[index_group])),
                 }
             )
     if not candidates:
@@ -52,12 +53,15 @@ def detect_motion(rec: Recording, config: MotionConfig | None = None) -> list[Ar
 
     candidates.sort(key=lambda e: (e["start"], e["end"]))
     groups: list[list[dict]] = [[candidates[0]]]
+    current_end = candidates[0]["end"]
     for event in candidates[1:]:
-        current_end = max(e["end"] for e in groups[-1])
         if event["start"] - current_end <= config.cluster_s:
             groups[-1].append(event)
+            if event["end"] > current_end:
+                current_end = event["end"]
         else:
             groups.append([event])
+            current_end = event["end"]
 
     order = {name: i for i, name in enumerate(rec.channel_names)}
     labels = []

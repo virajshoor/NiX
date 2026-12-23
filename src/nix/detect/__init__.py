@@ -7,6 +7,7 @@ merged, time-sorted labels. Detection never modifies the input recording.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from nix.detect.config import DetectorConfig, EyeConfig, FaultConfig, MotionConfig, MuscleConfig
@@ -26,6 +27,36 @@ _DETECTORS: dict[str, _Detector] = {
 }
 
 _EXPLANATION_TOLERANCE_S = 0.05
+_SUPPRESSED_FAULT_KINDS = frozenset({"flat", "clipping"})
+
+
+def suppress_faulty_channels(labels: list[ArtifactLabel]) -> list[ArtifactLabel]:
+    """Remove channels with flat or clipping faults from non-fault labels.
+
+    Dead or saturated channels cannot carry valid ocular, muscle, or motion
+    events; if no non-faulty channels remain on a label, the label is dropped.
+    """
+    faulty = {
+        channel
+        for lab in labels
+        if lab.family == "fault" and lab.kind in _SUPPRESSED_FAULT_KINDS
+        for channel in lab.channels
+    }
+    if not faulty:
+        return list(labels)
+    kept: list[ArtifactLabel] = []
+    for lab in labels:
+        if lab.family == "fault":
+            kept.append(lab)
+            continue
+        remaining = tuple(channel for channel in lab.channels if channel not in faulty)
+        if not remaining:
+            continue
+        if len(remaining) == len(lab.channels):
+            kept.append(lab)
+        else:
+            kept.append(replace(lab, channels=remaining))
+    return kept
 
 
 def suppress_explained(labels: list[ArtifactLabel]) -> list[ArtifactLabel]:
@@ -57,7 +88,7 @@ def detect_artifacts(
     rec: Recording,
     config: DetectorConfig | None = None,
     *,
-    families: tuple[str, ...] | list[str] | None = None,
+    families: tuple[str, ...] | list[str] | str | None = None,
     merge: bool = True,
 ) -> list[ArtifactLabel]:
     """Detect artifacts in ``rec`` and return labels sorted by start time.
@@ -78,9 +109,10 @@ def detect_artifacts(
         detector = _DETECTORS[family]
         labels.extend(detector(rec, getattr(config, family)))
 
+    labels = suppress_faulty_channels(labels)
     labels = suppress_explained(labels)
     if merge:
-        labels = merge_labels(labels, max_gap=config.merge_gap_s)
+        return merge_labels(labels, max_gap=config.merge_gap_s)
     return sorted(labels, key=lambda lab: (lab.start, lab.family, lab.kind))
 
 
@@ -92,4 +124,5 @@ __all__ = [
     "MuscleConfig",
     "detect_artifacts",
     "suppress_explained",
+    "suppress_faulty_channels",
 ]

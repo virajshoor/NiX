@@ -10,7 +10,13 @@ from nix.detect.config import DetectorConfig, EyeConfig, FaultConfig, load_confi
 def test_config_round_trips_through_dict():
     config = DetectorConfig(
         eye=EyeConfig(sigma_threshold=6.5, channels=("Fp1", "Fp2")),
-        fault=FaultConfig(noise_band_hz=(25.0, 40.0)),
+        fault=FaultConfig(
+            noise_band_hz=(25.0, 40.0),
+            line_noise_freqs_hz=(50.0,),
+            line_noise_ratio=6.0,
+            line_noise_min_fraction=0.7,
+            bridged_correlation=0.998,
+        ),
         families=("eye", "fault"),
         merge_gap_s=0.25,
     )
@@ -20,11 +26,30 @@ def test_config_round_trips_through_dict():
 
 def test_config_from_dict_accepts_json_lists_as_tuples():
     config = DetectorConfig.from_dict(
-        {"families": ["eye"], "eye": {"channels": ["Fp1"]}, "fault": {"noise_band_hz": [20, 40]}}
+        {
+            "families": ["eye"],
+            "eye": {"channels": ["Fp1"]},
+            "fault": {"noise_band_hz": [20, 40], "line_noise_freqs_hz": [50, 60]},
+        }
     )
     assert config.families == ("eye",)
     assert config.eye.channels == ("Fp1",)
     assert config.fault.noise_band_hz == (20.0, 40.0)
+    assert config.fault.line_noise_freqs_hz == (50.0, 60.0)
+
+
+def test_fault_config_new_fields_defaults_and_backward_compat():
+    defaults = FaultConfig()
+    assert defaults.line_noise_freqs_hz == (50.0, 60.0)
+    assert defaults.line_noise_ratio == 5.0
+    assert defaults.line_noise_min_fraction == 0.5
+    assert defaults.bridged_correlation == 0.995
+
+    legacy = DetectorConfig.from_dict({"fault": {"noise_band_hz": [20, 40]}})
+    assert legacy.fault.line_noise_freqs_hz == (50.0, 60.0)
+    assert legacy.fault.line_noise_ratio == 5.0
+    assert legacy.fault.line_noise_min_fraction == 0.5
+    assert legacy.fault.bridged_correlation == 0.995
 
 
 def test_config_from_dict_rejects_unknown_keys():

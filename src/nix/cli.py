@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from nix import __version__
 from nix.detect import DetectorConfig, detect_artifacts
@@ -13,9 +15,9 @@ from nix.detect.config import load_config
 from nix.evaluate import evaluate
 from nix.interop import write_bids_events
 from nix.io import FORMATS, read_recording
-from nix.labels import FAMILIES, ArtifactLabel, labels_to_json
+from nix.labels import FAMILIES, ArtifactLabel, labels_to_envelope_json, labels_to_json
 from nix.recording import Recording
-from nix.report import render_report
+from nix.report import render_batch_report, render_report
 
 _SUFFIXES = {f".{fmt}" for fmt in FORMATS}
 
@@ -68,6 +70,16 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_input_arguments(scan)
     _add_config_arguments(scan)
     scan.add_argument("-o", "--output", type=Path, help="write labels as JSON to this path")
+    scan.add_argument(
+        "--envelope",
+        action="store_true",
+        help="wrap JSON output in a versioned metadata envelope",
+    )
+    scan.add_argument(
+        "--summary-json",
+        type=Path,
+        help="write a batch summary JSON file (directory scans)",
+    )
     scan.add_argument("--bids-events", type=Path, help="write labels as BIDS events.tsv")
     scan.add_argument(
         "--min-confidence",
@@ -179,7 +191,12 @@ def _scan_one(
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
-            output.write_text(labels_to_json(labels) + "\n", encoding="utf-8")
+            payload = (
+                labels_to_envelope_json(rec, labels, config=config)
+                if getattr(args, "envelope", False)
+                else labels_to_json(labels)
+            )
+            output.write_text(payload + "\n", encoding="utf-8")
         except OSError as exc:
             raise OSError(f"cannot write {output}: {exc}") from exc
     if events is not None:
@@ -203,6 +220,26 @@ def _scan_one(
     return labels
 
 
+def _unique_output_stems(files: list[Path], *, reserved: set[str] | None = None) -> dict[Path, str]:
+    """Assign collision-free output stems for batch directory runs."""
+    reserved = reserved or set()
+    stem_counts = Counter(path.stem for path in files)
+    used = set(reserved)
+    stems: dict[Path, str] = {}
+    for path in files:
+        candidate = path.stem
+        if stem_counts[candidate] > 1 or candidate in used:
+            ext = path.suffix.lstrip(".").lower()
+            candidate = f"{path.stem}_{ext}" if ext else path.stem
+        suffix = 2
+        while candidate in used:
+            candidate = f"{path.stem}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        stems[path] = candidate
+    return stems
+
+
 def _scan_directory(directory: Path, args: argparse.Namespace, config: DetectorConfig) -> int:
     files = sorted(
         path for path in directory.iterdir() if path.is_file() and path.suffix.lower() in _SUFFIXES
@@ -223,9 +260,12 @@ def _scan_directory(directory: Path, args: argparse.Namespace, config: DetectorC
 
     errors = 0
     any_labels = False
+    summary_entries: list[dict[str, Any]] = []
+    stems = _unique_output_stems(files)
     for path in files:
-        output = None if output_dir is None else output_dir / f"{path.stem}.json"
-        events = None if events_dir is None else events_dir / f"{path.stem}.tsv"
+        stem = stems[path]
+        output = None if output_dir is None else output_dir / f"{stem}.json"
+        events = None if events_dir is None else events_dir / f"{stem}.tsv"
         try:
             labels = _scan_one(path, args, config, output=output, events=events, batch=True)
         except (ValueError, KeyError, OSError) as exc:
@@ -233,6 +273,25 @@ def _scan_directory(directory: Path, args: argparse.Namespace, config: DetectorC
             errors += 1
             continue
         any_labels = any_labels or bool(labels)
+        if args.summary_json is not None:
+            counts = Counter(label.family for label in labels)
+            summary_entries.append(
+                {
+                    "name": path.name,
+                    "total_labels": len(labels),
+                    "counts": {family: counts[family] for family in FAMILIES},
+                }
+            )
+    if args.summary_json is not None and not errors:
+        try:
+            args.summary_json.parent.mkdir(parents=True, exist_ok=True)
+            args.summary_json.write_text(
+                json.dumps(summary_entries, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"nix: error: cannot write {args.summary_json}: {exc}", file=sys.stderr)
+            return 2
     if errors:
         return 2
     if args.fail_on_artifact and any_labels:
@@ -276,7 +335,63 @@ def _eval(args: argparse.Namespace, config: DetectorConfig) -> int:
     return 0
 
 
+def _report_directory(directory: Path, args: argparse.Namespace, config: DetectorConfig) -> int:
+    files = sorted(
+        path for path in directory.iterdir() if path.is_file() and path.suffix.lower() in _SUFFIXES
+    )
+    if not files:
+        print(f"nix: error: no supported recordings in {directory}", file=sys.stderr)
+        return 2
+    out_dir = args.output
+    if out_dir.exists() and not out_dir.is_dir():
+        print(f"nix: error: {out_dir} must be a directory for batch reports", file=sys.stderr)
+        return 2
+    out_dir.mkdir(parents=True, exist_ok=True)
+    errors = 0
+    entries: list[dict[str, Any]] = []
+    stems = _unique_output_stems(files, reserved={"index"})
+    for path in files:
+        try:
+            rec = _read(args, path)
+            labels = _filter(detect_artifacts(rec, config), args.min_confidence)
+            report_name = f"{stems[path]}.html"
+            render_report(
+                rec,
+                labels,
+                out_dir / report_name,
+                title=f"NiX report — {path.name}",
+            )
+        except (ValueError, KeyError, OSError) as exc:
+            print(f"nix: error: {path.name}: {exc}", file=sys.stderr)
+            errors += 1
+            continue
+        counts = Counter(label.family for label in labels)
+        entries.append(
+            {
+                "name": path.name,
+                "n_channels": rec.n_channels,
+                "sfreq": rec.sfreq,
+                "duration": rec.duration,
+                "counts": {family: counts[family] for family in FAMILIES},
+                "total_labels": len(labels),
+                "report_href": report_name,
+            }
+        )
+    if errors:
+        return 2
+    index_path = render_batch_report(
+        entries,
+        out_dir / "index.html",
+        title=args.title or f"NiX batch report — {directory.name}",
+    )
+    if not args.quiet:
+        print(f"wrote {len(entries)} report(s) and index to {index_path}")
+    return 0
+
+
 def _report(args: argparse.Namespace, config: DetectorConfig) -> int:
+    if args.input.is_dir():
+        return _report_directory(args.input, args, config)
     try:
         rec = _read(args, args.input)
         labels = _filter(detect_artifacts(rec, config), args.min_confidence)

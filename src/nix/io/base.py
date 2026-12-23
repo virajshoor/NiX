@@ -6,7 +6,18 @@ from pathlib import Path
 
 import numpy as np
 
-FORMATS: tuple[str, ...] = ("csv", "tsv", "npy", "npz", "edf", "bdf", "mat", "set", "fif")
+FORMATS: tuple[str, ...] = (
+    "csv",
+    "tsv",
+    "npy",
+    "npz",
+    "edf",
+    "bdf",
+    "mat",
+    "set",
+    "fif",
+    "vhdr",
+)
 
 _EXTENSION_MAP: dict[str, str] = {
     ".csv": "csv",
@@ -19,6 +30,7 @@ _EXTENSION_MAP: dict[str, str] = {
     ".mat": "mat",
     ".set": "set",
     ".fif": "fif",
+    ".vhdr": "vhdr",
 }
 
 
@@ -53,7 +65,13 @@ def resolve_names(
     """Resolve optional channel names, generating ``ch0..chN`` when absent."""
     if names is None:
         return tuple(f"ch{i}" for i in range(n_channels))
-    resolved = tuple(str(n) for n in np.asarray(names, dtype=object).ravel())
+    decoded: list[str] = []
+    for item in np.asarray(names, dtype=object).ravel():
+        if isinstance(item, (bytes, np.bytes_)):
+            decoded.append(item.decode("utf-8", errors="replace"))
+        else:
+            decoded.append(str(item))
+    resolved = tuple(decoded)
     if len(resolved) != n_channels:
         raise ValueError(f"got {len(resolved)} channel names for {n_channels} channels")
     return resolved

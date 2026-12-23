@@ -28,6 +28,10 @@ def _parse_header(blob: bytes) -> dict:
     if len(blob) < 256:
         raise ValueError("file is too short to contain an EDF/BDF header")
     version = _read_ascii(blob[0:8])
+    # Real BioSemi BDF files start with byte 0xFF followed by ASCII "BIOSEMI"
+    # instead of ASCII "255"; both spellings identify a BDF header.
+    if blob[0:1] == b"\xff" and blob[1:8].decode("ascii", errors="replace").strip() == "BIOSEMI":
+        version = "255"
     if version not in ("0", "255", "1", "2"):
         raise ValueError(f"not an EDF/BDF file (version field {version!r})")
     try:
@@ -39,6 +43,8 @@ def _parse_header(blob: bytes) -> dict:
         raise ValueError(f"malformed EDF/BDF header: {exc}") from None
     if n_signals <= 0:
         raise ValueError("EDF/BDF header declares no signals")
+    if not np.isfinite(record_duration) or record_duration <= 0:
+        raise ValueError(f"invalid EDF/BDF record duration {record_duration!r}")
     if header_bytes != 256 * (n_signals + 1):
         raise ValueError(f"header size {header_bytes} does not match {n_signals} signals")
     if len(blob) < header_bytes:
@@ -94,42 +100,92 @@ def _decode_int24(raw: np.ndarray) -> np.ndarray:
     return values
 
 
-def _read_digital(blob: bytes, header: dict, is_bdf: bool) -> np.ndarray:
+def _read_digital(
+    blob: bytes, header: dict, is_bdf: bool, keep: list[int]
+) -> tuple[np.ndarray, int]:
+    """Decode only the kept channels directly into a ``(len(keep), n_samples)`` float64 array."""
     bytes_per_sample = 3 if is_bdf else 2
     samples_per_record = header["samples_per_record"]
     record_samples = int(sum(samples_per_record))
     record_bytes = record_samples * bytes_per_sample
 
-    payload = blob[header["header_bytes"] :]
+    payload = memoryview(blob)[header["header_bytes"] :]
     n_records = header["n_records"]
     available = len(payload) // record_bytes if record_bytes else 0
-    if n_records < 0:
-        n_records = available
-    elif n_records == 0:
+    if n_records <= 0:
         n_records = available
     if n_records > available:
         raise ValueError(f"file declares {n_records} data records but only {available} are present")
     if n_records == 0:
         raise ValueError("EDF/BDF file contains no data records")
 
+    uniform_spr = samples_per_record[keep[0]]
+    offsets = np.cumsum([0, *samples_per_record[:-1]])
     flat_bytes = np.frombuffer(payload[: n_records * record_bytes], dtype=np.uint8)
     records = flat_bytes.reshape(n_records, record_samples, bytes_per_sample)
-    flat = records.reshape(-1, bytes_per_sample)
-    if is_bdf:
-        return _decode_int24(flat)
-    return flat.view("<i2").astype(np.int32).ravel()
+
+    out = np.empty((len(keep), n_records * uniform_spr), dtype=np.float64)
+    for out_i, index in enumerate(keep):
+        start = int(offsets[index])
+        count = samples_per_record[index]
+        raw_ch = records[:, start : start + count, :]
+        if is_bdf:
+            digital_ch = _decode_int24(raw_ch.reshape(-1, 3))
+        else:
+            digital_ch = np.ascontiguousarray(raw_ch).view("<i2").ravel()
+        dmin, dmax = header["dig_min"][index], header["dig_max"][index]
+        pmin, pmax = header["phys_min"][index], header["phys_max"][index]
+        if dmax == dmin:
+            out[out_i].fill(0.0)
+        else:
+            scale = (pmax - pmin) / (dmax - dmin)
+            np.subtract(digital_ch, dmin, out=out[out_i])
+            out[out_i] *= scale
+            out[out_i] += pmin
+    return out, n_records
+
+
+def _normalize_label(label: str) -> str:
+    """Normalise a channel label for ``pick`` matching."""
+    return label.strip().rstrip(".").lower()
+
+
+def _apply_pick(
+    keep: list[int], labels: list[str], pick: list[str] | tuple[str, ...] | str
+) -> list[int]:
+    """Restrict ``keep`` to channels whose name is listed in ``pick``."""
+    requested = [pick] if isinstance(pick, str) else list(pick)
+    wanted = {_normalize_label(str(name)) for name in requested}
+    selected = [i for i in keep if _normalize_label(labels[i]) in wanted]
+    found = {_normalize_label(labels[i]) for i in selected}
+    missing = sorted(wanted - found)
+    if missing:
+        raise ValueError(f"pick names not found in file: {missing}")
+    return selected
 
 
 def read_edf(
-    path: str | Path, *, channel_names: list[str] | tuple[str, ...] | None = None
+    path: str | Path,
+    *,
+    is_bdf: bool | None = None,
+    channel_names: list[str] | tuple[str, ...] | None = None,
+    pick: str | list[str] | tuple[str, ...] | None = None,
 ) -> Recording:
-    """Read an EDF or BDF file into a :class:`Recording`."""
+    """Read an EDF or BDF file into a :class:`Recording`.
+
+    ``pick`` selects a subset of channels by name (case-insensitive, trailing
+    dots ignored) before the uniform sampling-rate check, so files that mix
+    sampling rates can still be read one rate at a time.
+    """
     path = Path(path)
-    is_bdf = path.suffix.lower() == ".bdf"
+    if is_bdf is None:
+        is_bdf = path.suffix.lower() == ".bdf"
     # Read once: the header parser only inspects the first 256-byte blocks, but
-    # the data payload is needed in full anyway.
+    # the data payload is needed in full anyway. Pass the whole blob: headers
+    # of files with more than 255 signals exceed the 64 KiB slices that older
+    # readers assumed were sufficient.
     blob = path.read_bytes()
-    header = _parse_header(blob[:65536])
+    header = _parse_header(blob)
 
     if is_bdf and header["version"] != "255":
         raise ValueError("BDF files must use header version 255")
@@ -138,34 +194,21 @@ def read_edf(
     keep = [i for i, label in enumerate(labels) if label.strip().lower() not in _ANNOTATION_LABELS]
     if not keep:
         raise ValueError("EDF/BDF file contains no signal channels")
+    if pick is not None:
+        keep = _apply_pick(keep, labels, pick)
+        if not keep:
+            raise ValueError("EDF/BDF file contains no signal channels")
 
     sfreqs = {header["samples_per_record"][i] / header["record_duration"] for i in keep}
     if len(sfreqs) != 1:
         raise ValueError("channels have differing sampling rates, which NiX does not support yet")
     sfreq = sfreqs.pop()
 
-    digital = _read_digital(blob, header, is_bdf)
-    n_records = digital.size // int(sum(header["samples_per_record"]))
-    digital = digital.reshape(n_records, int(sum(header["samples_per_record"])))
+    data, _ = _read_digital(blob, header, is_bdf, keep)
+    del blob
 
-    channels = []
-    names = []
-    offset = 0
-    for index in keep:
-        count = header["samples_per_record"][index]
-        block = digital[:, offset : offset + count].ravel()
-        offset += count
-        dmin, dmax = header["dig_min"][index], header["dig_max"][index]
-        pmin, pmax = header["phys_min"][index], header["phys_max"][index]
-        if dmax == dmin:
-            physical = np.zeros_like(block, dtype=np.float64)
-        else:
-            physical = (block - dmin) * (pmax - pmin) / (dmax - dmin) + pmin
-        channels.append(physical)
-        # BCI2000-style exports pad short labels with trailing dots ("Fp1.").
-        names.append(labels[index].strip().rstrip(".") or f"ch{index}")
-
-    data = np.vstack(channels)
+    # BCI2000-style exports pad short labels with trailing dots ("Fp1.").
+    names = [labels[index].strip().rstrip(".") or f"ch{index}" for index in keep]
     unit = header["phys_dim"][keep[0]].strip() or "uV"
     if channel_names is not None:
         requested = [channel_names] if isinstance(channel_names, str) else list(channel_names)

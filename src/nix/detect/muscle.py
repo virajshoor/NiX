@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from nix.detect.config import MuscleConfig
-from nix.detect.utils import EPS, clip_confidence, robust_sigma, window_band_powers
+from nix.detect.utils import EPS, clip_confidence, window_band_powers
 from nix.labels import ArtifactLabel
 from nix.recording import Recording
 
@@ -32,7 +32,9 @@ def detect_muscle(rec: Recording, config: MuscleConfig | None = None) -> list[Ar
     if high <= low + 1.0:
         return []
     ref_low = min(config.reference_band_hz[0], low)
-    ref_high = min(config.reference_band_hz[1], high)
+    ref_high = min(config.reference_band_hz[1], 0.9 * nyquist)
+    if ref_high <= ref_low + 1.0:
+        return []
 
     times, ratios, powers = window_band_powers(
         rec.data,
@@ -50,7 +52,8 @@ def detect_muscle(rec: Recording, config: MuscleConfig | None = None) -> list[Ar
     # each channel's own baseline.
     log_power = np.log10(powers + EPS)
     baseline = np.median(log_power, axis=0)
-    spread = np.maximum(robust_sigma(log_power, axis=0), 1e-6)
+    dev = np.abs(log_power - baseline)
+    spread = np.maximum(1.4826 * np.median(dev, axis=0, overwrite_input=True), 1e-6)
     power_z = (log_power - baseline) / spread
 
     labels = []

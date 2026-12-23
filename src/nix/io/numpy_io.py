@@ -15,15 +15,35 @@ from nix.io.base import as_matrix, resolve_names
 from nix.recording import Recording
 
 
+def _extract_scalar_float(raw: np.ndarray) -> float:
+    flat = np.asarray(raw).ravel()
+    if flat.size != 1:
+        raise ValueError(f"expected scalar sfreq, got shape {np.asarray(raw).shape}")
+    return float(flat[0])
+
+
+def _extract_scalar_str(raw: np.ndarray) -> str:
+    flat = np.asarray(raw).ravel()
+    if flat.size != 1:
+        raise ValueError(f"expected scalar unit, got shape {np.asarray(raw).shape}")
+    value = flat[0]
+    if isinstance(value, (bytes, np.bytes_)):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def read_numpy(
     path: str | Path,
     *,
+    fmt: str | None = None,
     sfreq: float | None = None,
     channel_names: list[str] | tuple[str, ...] | None = None,
 ) -> Recording:
     path = Path(path)
-    if path.suffix.lower() == ".npy":
-        data = as_matrix(np.load(path, allow_pickle=False))
+    is_npy = (fmt == "npy") if fmt is not None else (path.suffix.lower() == ".npy")
+    if is_npy:
+        raw = as_matrix(np.load(path, allow_pickle=False))
+        data = np.ascontiguousarray(raw, dtype=np.float64)
         stored_sfreq = None
         stored_names = None
         unit = "uV"
@@ -31,10 +51,11 @@ def read_numpy(
         with np.load(path, allow_pickle=False) as archive:
             if "data" not in archive:
                 raise ValueError(f"{path.name} must contain a 'data' array")
-            data = as_matrix(np.asarray(archive["data"], dtype=np.float64))
-            stored_sfreq = float(archive["sfreq"]) if "sfreq" in archive else None
+            raw = as_matrix(archive["data"])
+            data = np.ascontiguousarray(raw, dtype=np.float64)
+            stored_sfreq = _extract_scalar_float(archive["sfreq"]) if "sfreq" in archive else None
             stored_names = archive["channel_names"] if "channel_names" in archive else None
-            unit = str(archive["unit"]) if "unit" in archive else "uV"
+            unit = _extract_scalar_str(archive["unit"]) if "unit" in archive else "uV"
 
     if sfreq is None:
         sfreq = stored_sfreq

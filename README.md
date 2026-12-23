@@ -4,8 +4,8 @@
   <p><em>Make EEG artifacts visible.</em></p>
 
   <p>
-    <img src="https://img.shields.io/badge/status-early%20prototype-7C3AED?style=flat-square" alt="Status: early prototype">
-    <img src="https://img.shields.io/badge/version-0.2.0-0F766E?style=flat-square" alt="Version 0.2.0">
+    <img src="https://img.shields.io/badge/status-v1.0.0-7C3AED?style=flat-square" alt="Status: v1.0.0">
+    <img src="https://img.shields.io/badge/version-1.0.0-0F766E?style=flat-square" alt="Version 1.0.0">
     <img src="https://img.shields.io/badge/license-MIT-16A34A?style=flat-square" alt="License: MIT">
     <img src="https://img.shields.io/badge/modality-EEG-0891B2?style=flat-square" alt="Modality: EEG">
     <img src="https://img.shields.io/badge/primary%20output-artifact%20labels-334155?style=flat-square" alt="Primary output: artifact labels">
@@ -56,14 +56,14 @@ uv run python scripts/render_readme_figure.py
 ```
 
 > [!IMPORTANT]
-> NiX is an **early, rule-based prototype**. It reads real EDF/BDF, CSV/TSV, NumPy, MATLAB, EEGLAB, and (optionally) MNE recordings and emits inspectable artifact labels. The detectors are documented heuristics; they have **not** been validated against annotated artifacts, and the semi-synthetic harness in `nix eval` is not a substitute for that. Do not treat labels as clinical or scientific ground truth.
+> NiX is a **rule-based EEG artifact detector**. It reads EDF/BDF, BrainVision, CSV/TSV, NumPy, MATLAB, EEGLAB (including `.fdt`), and (optionally) MNE recordings and emits inspectable artifact labels. The detectors are documented heuristics; they are **not** a clinical diagnostic device, and the semi-synthetic harness in `nix eval` is not a substitute for clinical validation. Do not treat labels as clinical ground truth.
 
 ## Quick start
 
 Requires Python 3.10+.
 
 ```bash
-git clone https://github.com/<your-org>/NiX.git
+git clone https://github.com/virajshoor/NiX.git
 cd NiX
 uv sync --extra dev          # or: python -m pip install -e ".[dev]"
 uv run nix scan examples/data/S001R01.edf -o labels.json
@@ -94,8 +94,10 @@ Useful flags:
 | Flag | Effect |
 | --- | --- |
 | `-o, --output PATH` | write labels as a JSON array (a directory in batch mode) |
+| `--envelope` | wrap JSON output in a versioned metadata envelope (`schema_version: "1.0"`) |
+| `--summary-json PATH` | write an aggregate batch summary JSON file (directory scans) |
 | `--bids-events PATH` | write labels as BIDS `events.tsv` |
-| `--format FMT` | override format inference (`csv`, `tsv`, `npy`, `npz`, `edf`, `bdf`, `mat`, `set`, `fif`) |
+| `--format FMT` | override format inference (`csv`, `tsv`, `npy`, `npz`, `edf`, `bdf`, `mat`, `set`, `vhdr`, `fif`) |
 | `--sfreq HZ` | sampling rate when the file does not carry one |
 | `--variable NAME` | array name inside a `.mat` file |
 | `--channels A,B` | scan a subset of channels |
@@ -129,25 +131,35 @@ uv run nix eval examples/data/S001R01.edf --json
 
 ```bash
 uv run nix report examples/data/S001R01.edf -o report.html
+uv run nix report examples/data/ -o reports/
 uv run nix scan examples/data/S001R01.edf --bids-events events.tsv
 ```
 
-The report is a self-contained HTML page with an SVG timeline, summary counts,
-and the full label table; it needs no plotting stack.
+The report is a self-contained HTML page with an SVG timeline, per-channel
+summary, inline SVG waveform sparklines for flagged channels, and the full
+label table; passing a directory writes per-recording reports plus an
+`index.html` batch QC overview. It needs no plotting stack.
 
 ### Python API
 
 ```python
 from nix import (
+    artifact_mask,
+    clean_intervals,
     detect_artifacts,
     evaluate,
     labels_to_bids_events,
+    labels_to_envelope_json,
     read_recording,
+    recording_from_mne,
     render_report,
 )
 
 rec = read_recording("examples/data/S001R01.edf")
 labels = detect_artifacts(rec)
+mask = artifact_mask(rec, labels)  # boolean (n_channels, n_samples)
+clean = clean_intervals(rec, labels)  # artifact-free (start, end) spans
+envelope = labels_to_envelope_json(rec, labels)
 print(labels_to_bids_events(labels))
 render_report(rec, labels, "report.html")
 print(evaluate(rec, seed=0).format_table())
@@ -193,15 +205,15 @@ NiX does not modify the recording: `detect_artifacts` returns labels only.
 
 | Format | Status | Notes |
 | --- | --- | --- |
-| EDF | **Verified** | Real 64-channel PhysioNet recordings; annotation channels are dropped |
-| BDF | **Verified** | 24-bit signals; tested with generated BDF fixtures |
+| EDF | **Verified** | Real 64-channel PhysioNet recordings; annotation channels are dropped; `pick=` selects channels before uniform-rate checks; >255 signals supported |
+| BDF | **Verified** | 24-bit signals; supports real BioSemi `0xFF BIOSEMI` headers and standard BDF fixtures |
+| BrainVision `.vhdr` | **Verified** | Pure-Python `.vhdr`/`.eeg` reader (`BINARY`, `MULTIPLEXED`/`VECTORIZED`, `IEEE_FLOAT_32`/`INT_16`, per-channel resolution scaling) |
 | CSV / TSV | **Verified** | Header row optional; a leading `time`/`t`/`timestamp`/`seconds` column derives the sampling rate |
 | NumPy `.npy` | **Verified** | 2-D `(channels, samples)` or 1-D single channel |
 | NumPy `.npz` | **Verified** | Requires `data`; optional `sfreq`, `channel_names`, `unit` |
 | MATLAB `.mat` | **Verified** | MAT v4/v5/v7; pass `variable=` when several arrays exist. v7.3 (HDF5) is not supported |
-| EEGLAB `.set` | **Verified** | MAT v5 files with embedded `data`; channel names come from `chanlocs`. External `.fdt` and v7.3 files are rejected with a clear error |
-| MNE `.fif` | **Optional** | Requires `pip install mne`; samples are converted from volts to microvolts |
-| Other neuroscience formats | Planned | e.g. FIF via MNE is supported; BrainVision and EEGLAB v7.3 are not |
+| EEGLAB `.set` | **Verified** | MAT v5 files with embedded `data` or external `.fdt` companion files; channel names come from `chanlocs`. v7.3 files are rejected with a clear error |
+| MNE `.fif` / `Raw` | **Optional** | `.fif` requires `pip install mne`; `recording_from_mne(raw)` adapts in-memory MNE `Raw` objects (volts converted to microvolts) |
 
 Data is expected as `(channels, samples)`. Amplitude units are metadata only;
 NiX never rescales or filters the stored signal.
@@ -215,7 +227,7 @@ NiX's taxonomy covers four artifact families, all implemented as detectors:
 | **Eye artifacts** | `blink`, `saccade` | Dedicated EOG channels when present, otherwise frontal channels; blinks are peaks after a 10 Hz lowpass, saccades are sustained level shifts |
 | **Muscle artifacts** | `emg` | Per-window 20–45 Hz to 1–45 Hz power ratio plus an outlier increase in absolute band power |
 | **Motion artifacts** | `jump` | Derivative spikes relative to each channel's robust distribution; coincident channels are fused |
-| **Recording faults** | `flat`, `clipping`, `drift`, `high_frequency_noise`, `extreme_amplitude` | Channel-level statistics relative to the montage; noise must be sustained, drift must be a good linear fit |
+| **Recording faults** | `flat`, `clipping`, `drift`, `high_frequency_noise`, `line_noise`, `extreme_amplitude`, `bridged` | Channel-level statistics relative to the montage; sustained HF noise, 50/60 Hz narrowband powerline interference, linear-fit drift, and gel-bridged/duplicate pairs |
 
 These categories define the detection scope. Their inclusion is **not a claim of validated detection accuracy**.
 
@@ -280,8 +292,11 @@ The same thresholds can live in a JSON file and be loaded with `--config`:
 nothing. `DetectorConfig.to_dict`, `load_config`, and `save_config` round-trip
 the full configuration.
 
-Two cross-family rules keep the output readable:
+Three cross-family rules keep the output readable:
 
+- **Fault-aware gating** (`suppress_faulty_channels`): non-fault labels (`eye`,
+  `muscle`, `motion`) on channels already flagged as `flat` or `clipping` are
+  stripped or dropped so dead/saturated channels don't emit spurious events.
 - A **motion** label that overlaps an **eye** label on a shared channel is
   discarded: blink onsets look like electrode pops, and the blink is the
   simpler explanation.
@@ -298,26 +313,26 @@ NumPy/SciPy wheels from `uv sync`):
 
 | Workload | Read | Detect |
 | --- | ---: | ---: |
-| `S001R01.edf` — 64 ch, 61 s | 1.6 ms | 46 ms |
-| `S001R03.edf` — 64 ch, 125 s | 3.1 ms | 92 ms |
-| `eeg_eye_state_60s.csv` — 14 ch, 60 s | 17 ms | 14 ms |
-| synthetic — 64 ch, 600 s | — | 0.79 s |
+| `S001R01.edf` — 64 ch, 61 s | 1.1 ms | 59 ms |
+| `S001R03.edf` — 64 ch, 125 s | 2.1 ms | 108 ms |
+| `eeg_eye_state_60s.csv` — 14 ch, 60 s | 6.2 ms | 18 ms |
+| synthetic — 64 ch, 600 s | — | 0.82 s |
 
 These are runtime numbers only. Accuracy is measured separately by
 [`nix eval`](#measure-detection); see [Validation](#validation).
 
 ## Outputs and current boundaries
 
-| Capability | Current position |
+| Outputs and current boundaries | |
 | --- | --- |
-| Artifact detection | Implemented for four families with rule-based detectors |
-| Artifact labels | JSON output and Python objects |
-| Artifact classification | Partial: each label carries a `kind`; no trained classifier |
+| Artifact detection | Implemented for four families (including 50/60 Hz line noise, bridged channels, and fault-aware gating) |
+| Artifact labels | JSON array or versioned metadata envelope (`schema_version: "1.0"`), plus `artifact_mask` & `clean_intervals` helpers |
+| Artifact classification | Rule-based `kind` per label; no trained classifier |
 | Cleaned or repaired recordings | Not an output; NiX never modifies the signal |
-| Plots and quality reports | Self-contained HTML report (`nix report`) |
-| Interoperability | BIDS `events.tsv`, MNE annotations (optional `mne`), EEGLAB/MNE readers |
-| Installable package | `pip install -e .` / `uv sync`; no PyPI release |
-| Benchmarked accuracy | Semi-synthetic harness (`nix eval`); no annotated-corpus benchmark |
+| Plots and quality reports | Self-contained HTML reports with inline SVG sparklines & batch QC index (`nix report`) |
+| Interoperability | BIDS `events.tsv`, MNE `Raw`/`Annotations` (optional `mne`), EDF/BDF, BrainVision, EEGLAB (`.set`/`.fdt`), MATLAB, NumPy, CSV/TSV |
+| Installable package | `pip install -e .` / `uv sync`; automated PyPI Trusted Publishing on `v*` tags |
+| Benchmarked accuracy | Semi-synthetic harness (`nix eval`) + corpus runner (`scripts/benchmark_corpus.py`); no clinical claims |
 | Runtime benchmarks | `scripts/benchmark.py`; see [Performance](#performance) |
 
 ### Interoperability
@@ -444,7 +459,7 @@ software. There is no warranty.
 | Project fact | Status |
 | --- | --- |
 | Name | **NiX — Neurally intelligent eXaminer** |
-| Development stage | Early prototype |
+| Development stage | v1.0.0 (stable rule-based release) |
 | Signal modality | EEG |
 | Primary audience | BCI developers, neuroscience labs, and BCI researchers |
 | Intended use | General-purpose preprocessing and artifact awareness |

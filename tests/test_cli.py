@@ -299,3 +299,87 @@ def test_invalid_confidence_is_rejected(tmp_path):
     with pytest.raises(SystemExit) as excinfo:
         main(["scan", str(path), "--sfreq", str(SFREQ), "--min-confidence", "1.5"])
     assert excinfo.value.code == 2
+
+
+def test_scan_envelope_writes_versioned_metadata(tmp_path):
+    path = write_csv(tmp_path, blink_recording(), ["Fp1", "Cz"])
+    out = tmp_path / "envelope.json"
+    code = main(["scan", str(path), "--sfreq", str(SFREQ), "-o", str(out), "--envelope", "--quiet"])
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "1.0"
+    assert payload["recording"]["n_channels"] == 2
+    assert isinstance(payload["labels"], list) and payload["labels"]
+    assert labels_from_json(out.read_text(encoding="utf-8"))
+
+
+def test_scan_directory_summary_json(tmp_path):
+    folder = tmp_path / "recs"
+    folder.mkdir()
+    write_csv(folder, blink_recording(), ["Fp1", "Cz"], name="a.csv")
+    write_csv(folder, background(n_channels=2), ["Fp1", "Cz"], name="b.csv")
+    summary = tmp_path / "summary.json"
+    code = main(
+        [
+            "scan",
+            str(folder),
+            "--sfreq",
+            str(SFREQ),
+            "--summary-json",
+            str(summary),
+            "--quiet",
+        ]
+    )
+    assert code == 0
+    rows = json.loads(summary.read_text(encoding="utf-8"))
+    assert [row["name"] for row in rows] == ["a.csv", "b.csv"]
+    assert rows[0]["total_labels"] >= 1
+
+
+def test_report_directory_writes_batch_index(tmp_path, capsys):
+    folder = tmp_path / "recs"
+    folder.mkdir()
+    write_csv(folder, blink_recording(), ["Fp1", "Cz"], name="a.csv")
+    write_csv(folder, background(n_channels=2), ["Fp1", "Cz"], name="b.csv")
+    out_dir = tmp_path / "reports"
+    code = main(["report", str(folder), "--sfreq", str(SFREQ), "-o", str(out_dir)])
+    assert code == 0
+    assert (out_dir / "a.html").exists()
+    assert (out_dir / "b.html").exists()
+    index = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert "a.csv" in index and "b.csv" in index and 'href="a.html"' in index
+    assert "index.html" in capsys.readouterr().out
+
+
+def test_report_directory_errors(tmp_path, capsys):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["report", str(empty), "-o", str(tmp_path / "out")]) == 2
+    assert "no supported recordings" in capsys.readouterr().err
+
+    folder = tmp_path / "recs"
+    folder.mkdir()
+    write_csv(folder, blink_recording(), ["Fp1", "Cz"], name="a.csv")
+    existing_file = tmp_path / "not_a_dir.html"
+    existing_file.write_text("x", encoding="utf-8")
+    assert main(["report", str(folder), "--sfreq", str(SFREQ), "-o", str(existing_file)]) == 2
+    assert "must be a directory" in capsys.readouterr().err
+
+
+def test_report_directory_avoids_index_overwrite_and_stem_collision(tmp_path):
+    folder = tmp_path / "recs"
+    folder.mkdir()
+    write_csv(folder, blink_recording(), ["Fp1", "Cz"], name="index.csv")
+    write_csv(folder, background(n_channels=2), ["Fp1", "Cz"], name="dup.csv")
+    np.savez(folder / "dup.npz", data=background(n_channels=2), sfreq=SFREQ)
+    out_dir = tmp_path / "reports"
+    code = main(["report", str(folder), "--sfreq", str(SFREQ), "-o", str(out_dir), "--quiet"])
+    assert code == 0
+    assert (out_dir / "index.html").exists()
+    assert (out_dir / "index_csv.html").exists()
+    assert (out_dir / "dup_csv.html").exists()
+    assert (out_dir / "dup_npz.html").exists()
+    index = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert 'href="index_csv.html"' in index
+    assert 'href="dup_csv.html"' in index
+    assert 'href="dup_npz.html"' in index

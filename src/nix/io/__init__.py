@@ -1,8 +1,9 @@
 """Input adapters.
 
 Supported today: delimited text (CSV/TSV), NumPy ``.npy``/``.npz``, EDF/BDF,
-and MATLAB ``.mat`` (v4-v7). Each adapter returns a
-:class:`nix.recording.Recording` and never mutates the source file.
+EEGLAB ``.set`` (+ ``.fdt``), BrainVision ``.vhdr``, and MATLAB ``.mat``
+(v4-v7). Each adapter returns a :class:`nix.recording.Recording` and never
+mutates the source file.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from nix.io.base import FORMATS, detect_format
+from nix.io.brainvision import read_brainvision
 from nix.io.edf import read_edf
 from nix.io.eeglab import read_eeglab
 from nix.io.fif import read_fif
@@ -46,21 +48,24 @@ def read_recording(
             channel_names=channel_names,
         )
     if fmt in ("npy", "npz"):
-        return read_numpy(path, sfreq=sfreq, channel_names=channel_names)
+        return read_numpy(path, fmt=fmt, sfreq=sfreq, channel_names=channel_names)
     if fmt in ("edf", "bdf"):
-        return read_edf(path, channel_names=channel_names)
+        return read_edf(path, is_bdf=(fmt == "bdf"), channel_names=channel_names)
     if fmt == "mat":
         return read_mat(path, variable=variable, sfreq=sfreq, channel_names=channel_names)
     if fmt == "set":
         return read_eeglab(path, sfreq=sfreq, channel_names=channel_names)
     if fmt == "fif":
         return read_fif(path, channel_names=channel_names)
+    if fmt == "vhdr":
+        return read_brainvision(path, channel_names=channel_names)
     raise ValueError(f"unsupported format {fmt!r}; expected one of {FORMATS}")
 
 
 __all__ = [
     "FORMATS",
     "detect_format",
+    "read_brainvision",
     "read_edf",
     "read_eeglab",
     "read_fif",

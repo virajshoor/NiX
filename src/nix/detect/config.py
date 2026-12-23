@@ -8,6 +8,7 @@ operating points.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -66,6 +67,20 @@ class FaultConfig:
     noise_window_s: float = 1.0
     noise_min_fraction: float = 0.6
     extreme_std_ratio: float = 20.0
+    line_noise_freqs_hz: tuple[float, ...] = (50.0, 60.0)
+    line_noise_ratio: float = 5.0
+    line_noise_min_fraction: float = 0.5
+    bridged_correlation: float = 0.995
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.line_noise_min_fraction <= 1.0:
+            raise ValueError(
+                f"line_noise_min_fraction must be in (0, 1], got {self.line_noise_min_fraction!r}"
+            )
+        if not 0.0 < self.bridged_correlation <= 1.0:
+            raise ValueError(
+                f"bridged_correlation must be in (0, 1], got {self.bridged_correlation!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -80,11 +95,13 @@ class DetectorConfig:
     def __post_init__(self) -> None:
         if isinstance(self.families, str):
             object.__setattr__(self, "families", (self.families,))
+        elif not isinstance(self.families, tuple):
+            object.__setattr__(self, "families", tuple(self.families))
         unknown = [f for f in self.families if f not in FAMILIES]
         if unknown:
             raise ValueError(f"unknown families {unknown}; expected a subset of {FAMILIES}")
-        if self.merge_gap_s < 0:
-            raise ValueError("merge_gap_s must be non-negative")
+        if not math.isfinite(self.merge_gap_s) or self.merge_gap_s < 0:
+            raise ValueError("merge_gap_s must be a finite non-negative number")
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable representation; round-trips through :meth:`from_dict`."""
@@ -120,7 +137,11 @@ class DetectorConfig:
                     raise ValueError(f"config section {key!r} must be an object")
                 nested[key] = _construct(config_cls, section)
         if "families" in values and not isinstance(values["families"], str):
-            values["families"] = tuple(values["families"])
+            raw_families = values["families"]
+            if not isinstance(raw_families, (list, tuple)):
+                got = type(raw_families).__name__
+                raise ValueError(f"config 'families' must be a list of family names, got {got}")
+            values["families"] = tuple(raw_families)
         return cls(**values, **nested)
 
 

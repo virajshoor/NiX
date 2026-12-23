@@ -48,8 +48,9 @@ def _channel_peaks(signal: np.ndarray, sfreq: float, config: EyeConfig, floor: f
     distance = max(1, int(round(config.min_duration_s * sfreq)))
     events = []
     for polarity in (1.0, -1.0):
+        series = signal if polarity > 0 else -signal
         peaks, props = find_peaks(
-            polarity * signal,
+            series,
             height=threshold,
             distance=distance,
             width=(min_width, max_width),
@@ -136,20 +137,42 @@ def detect_eye(rec: Recording, config: EyeConfig | None = None) -> list[Artifact
         channels = (config.channels,)
     else:
         channels = tuple(config.channels)
-    subset = rec.select(list(channels))
+    order = {name: i for i, name in enumerate(rec.channel_names)}
+    for name in channels:
+        if name not in order:
+            raise KeyError(f"unknown channel {name!r}; available: {rec.channel_names}")
 
     cutoff = min(config.lowpass_hz, 0.45 * rec.sfreq)
-    filtered = lowpass(subset.data, rec.sfreq, cutoff)
     is_microvolt = rec.unit.strip().lower() in {"uv", "µv", "μv"}
     floor = config.min_amplitude_uv if is_microvolt else 0.0
 
     candidates: list[dict] = []
-    for index, name in enumerate(subset.channel_names):
-        for event in _channel_peaks(filtered[index], rec.sfreq, config, floor):
+    saccades: list[ArtifactLabel] = []
+    for name in channels:
+        filtered = lowpass(rec.data[order[name]], rec.sfreq, cutoff)
+        for event in _channel_peaks(filtered, rec.sfreq, config, floor):
             event["channel"] = name
             candidates.append(event)
+        for event in _saccade_events(filtered, rec.sfreq, config, floor):
+            confidence = clip_confidence(
+                0.5 + 0.5 * (event["amplitude"] / event["threshold"] - 1.0)
+            )
+            saccades.append(
+                ArtifactLabel(
+                    family="eye",
+                    kind="saccade",
+                    start=max(0.0, event["start"]),
+                    end=min(rec.duration, event["end"]),
+                    channels=(name,),
+                    confidence=confidence,
+                    detector="eye_saccade",
+                    evidence={
+                        "amplitude": round(event["amplitude"], 4),
+                        "threshold": round(event["threshold"], 4),
+                    },
+                )
+            )
 
-    order = {name: i for i, name in enumerate(rec.channel_names)}
     raw_labels = []
     if candidates:
         candidates.sort(key=lambda e: e["center"])
@@ -178,37 +201,16 @@ def detect_eye(rec: Recording, config: EyeConfig | None = None) -> list[Artifact
                     confidence=confidence,
                     detector="eye_peak",
                     evidence={
-                        "peak_time_s": round(float(np.mean([e["center"] for e in group])), 4),
+                        "peak_time_s": round(sum(e["center"] for e in group) / len(group), 4),
                         "amplitude": round(float(best["amplitude"]), 4),
                         "threshold": round(float(best["threshold"]), 4),
                     },
                 )
             )
 
-    saccades = []
-    for index, name in enumerate(subset.channel_names):
-        for event in _saccade_events(filtered[index], rec.sfreq, config, floor):
-            confidence = clip_confidence(
-                0.5 + 0.5 * (event["amplitude"] / event["threshold"] - 1.0)
-            )
-            saccades.append(
-                ArtifactLabel(
-                    family="eye",
-                    kind="saccade",
-                    start=max(0.0, event["start"]),
-                    end=min(rec.duration, event["end"]),
-                    channels=(name,),
-                    confidence=confidence,
-                    detector="eye_saccade",
-                    evidence={
-                        "amplitude": round(event["amplitude"], 4),
-                        "threshold": round(event["threshold"], 4),
-                    },
-                )
-            )
     if saccades:
         saccades = _coalesce(saccades, max_gap=config.cluster_s)
-        blinks = raw_labels
+        blinks = list(raw_labels)
         saccades = [
             label
             for label in saccades

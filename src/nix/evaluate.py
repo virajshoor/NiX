@@ -343,6 +343,7 @@ def evaluate(
     baseline_counts = {family: 0 for family in FAMILIES}
     for label in baseline:
         baseline_counts[label.family] += 1
+    del baseline
 
     injected, truth = inject_artifacts(
         rec,

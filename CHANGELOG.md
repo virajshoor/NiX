@@ -1,7 +1,69 @@
 # Changelog
 
-All notable changes to NiX are recorded here. The project is an early
-prototype; interfaces may change between minor versions.
+All notable changes to NiX are recorded here.
+
+## 1.0.0 — 2026-12-23
+
+### Added
+
+- **BrainVision reader** (`read_brainvision`, `.vhdr`/`.eeg`): pure-Python support
+  for `BINARY` recordings in `MULTIPLEXED` and `VECTORIZED` orientation,
+  `IEEE_FLOAT_32` and `INT_16` formats, per-channel resolution scaling, and
+  mixed-unit rejection.
+- **EEGLAB external `.fdt` support** in `read_eeglab`.
+- **New fault detectors**: `fault/line_noise` (sustained 50/60 Hz narrowband
+  powerline interference) and `fault/bridged` (gel-bridged/duplicate channel
+  pairs verified with median windowed correlation).
+- **Fault-aware gating** (`suppress_faulty_channels`): strips `flat`/`clipping`
+  channels from downstream `eye`/`muscle`/`motion` labels inside
+  `detect_artifacts`.
+- **Downstream non-destructive helpers**: `artifact_mask()` and
+  `clean_intervals()` in `nix.labels`.
+- **Versioned JSON envelope**: `SCHEMA_VERSION = "1.0"`, `labels_to_envelope()`,
+  `labels_to_envelope_json()`, CLI `--envelope` flag, and backward-compatible
+  envelope parsing in `labels_from_json()`.
+- **In-memory MNE adapter**: `recording_from_mne(raw, picks=...)` in
+  `nix.interop`.
+- **Enhanced HTML reporting**: per-channel summary badges, inline SVG waveform
+  sparklines for flagged channels, and `render_batch_report()` /
+  `nix report <dir> -o <dir>` for multi-recording QC indexes.
+- **Batch CLI summary**: `--summary-json` on directory `nix scan` runs, plus
+  collision-safe output stems (preventing `index.html` overwrites and stem
+  collisions across extensions).
+- **Annotated-corpus benchmark runner**: `scripts/benchmark_corpus.py` for
+  evaluating against BIDS `events.tsv` annotations, with an offline `--sample`
+  mode.
+- **CI release automation**: PyPI Trusted Publishing job triggered on `v*` tags
+  and `-W error` enforcement in pytest.
+
+### Changed
+
+- **Performance & memory optimizations**: contiguous last-axis batched FFTs with
+  folded weights and realistic working-set chunking in `window_band_powers` and
+  `_detect_line_noise`, per-channel filtering/differencing in `detect_eye` and
+  `detect_motion`, in-place centering/normalization in `_detect_bridged`,
+  zero-copy `memoryview` decoding directly into preallocated output in
+  `read_edf`, vectorized `np.loadtxt` fast path in `read_text`, vectorized
+  sparkline downsampling in `report.py`, C-contiguous float64 outputs across
+  all readers, and `Recording.slice()` copying to avoid pinning parent buffers.
+
+### Fixed
+
+- **EDF/BDF reader**: real BioSemi `0xFF BIOSEMI` BDF headers, annotation
+  channel payload offset alignment when annotations appear mid-file, headers
+  exceeding 255 signals (>64 KiB), optional `pick=` channel selection before
+  uniform-rate checks, `record_duration` validation, and `fmt=` propagation
+  from `read_recording`.
+- **NumPy `.npz` reader**: `fmt=` propagation, 1-D single-element `sfreq`
+  arrays, and `bytes` `unit` / channel names.
+- **`merge_labels`**: fixed `merged_windows` double-counting when merging into
+  an already-merged label, plus deep-copied `ArtifactLabel.evidence`.
+- **`detect_muscle`**: `reference_band_hz[1]` is no longer silently truncated
+  down to `band_hz[1]`.
+- **`detect_faults` & `FaultConfig`**: validated positive/finite thresholds,
+  prevented self-pair matches in `_detect_bridged`, gated `flat_ptp` on
+  microvolt units, and skipped HF noise on low-sampling-rate recordings.
+- **`Recording`**: explicitly rejects complex and boolean arrays.
 
 ## 0.2.0 — 2026-12-15
 

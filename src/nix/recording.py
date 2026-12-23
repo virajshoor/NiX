@@ -21,7 +21,10 @@ class Recording:
     unit: str = "uV"
 
     def __post_init__(self) -> None:
-        data = np.asarray(self.data, dtype=np.float64)
+        raw = np.asarray(self.data)
+        if np.iscomplexobj(raw) or raw.dtype == np.bool_:
+            raise ValueError(f"data must be real numeric values, got dtype {raw.dtype}")
+        data = np.asarray(raw, dtype=np.float64)
         if data.ndim != 2:
             raise ValueError(f"data must be 2-D (channels, samples), got shape {data.shape}")
         if data.shape[0] == 0 or data.shape[1] == 0:
@@ -92,7 +95,7 @@ class Recording:
         if first >= last:
             raise ValueError(f"slice [{start_s}, {stop_s}] s contains no samples")
         return Recording(
-            data=self.data[:, first:last],
+            data=np.array(self.data[:, first:last], dtype=np.float64, order="C", copy=True),
             sfreq=self.sfreq,
             channel_names=self.channel_names,
             unit=self.unit,

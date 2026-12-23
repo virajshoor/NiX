@@ -9,11 +9,20 @@ from scipy.signal import butter, get_window, sosfilt, sosfiltfilt, welch
 EPS = 1e-12
 
 
-def robust_sigma(x: np.ndarray, axis: int | None = None) -> np.ndarray:
+def robust_sigma(
+    x: np.ndarray, axis: int | None = None, *, overwrite_input: bool = False
+) -> np.ndarray:
     """Median absolute deviation scaled to a Gaussian standard deviation."""
-    x = np.asarray(x, dtype=np.float64)
-    median = np.median(x, axis=axis, keepdims=True)
-    mad = np.median(np.abs(x - median), axis=axis)
+    arr = np.asarray(x, dtype=np.float64)
+    median = np.median(arr, axis=axis, keepdims=True)
+    if overwrite_input and arr.base is None and arr.flags.writeable:
+        arr -= median
+        np.abs(arr, out=arr)
+        mad = np.median(arr, axis=axis, overwrite_input=True)
+    else:
+        diff = arr - median
+        np.abs(diff, out=diff)
+        mad = np.median(diff, axis=axis, overwrite_input=True)
     return 1.4826 * np.asarray(mad, dtype=np.float64)
 
 
@@ -125,29 +134,41 @@ def window_band_powers(
     win = get_window("hann", window, fftbins=True)
     scale = sfreq * float(np.sum(win**2))
     freqs = np.fft.rfftfreq(window, 1.0 / sfreq)
-    band_weights = _trapezoid_weights(freqs, *band)
-    reference_weights = _trapezoid_weights(freqs, *reference)
+    one_sided = np.full(freqs.size, 2.0 / scale, dtype=np.float64)
+    one_sided[0] = 1.0 / scale
+    if window % 2 == 0:
+        one_sided[-1] = 1.0 / scale
+    band_weights = _trapezoid_weights(freqs, *band) * one_sided
+    reference_weights = _trapezoid_weights(freqs, *reference) * one_sided
+    active_bins = (band_weights != 0.0) | (reference_weights != 0.0)
     if not band_weights.any() or not reference_weights.any():
         return times, ratios, powers
+    active_w = np.column_stack((band_weights[active_bins], reference_weights[active_bins]))
 
     views = sliding_window_view(data, window, axis=1)
     n_freqs = freqs.size
-    # Keep each FFT batch around 32 MiB so long recordings stay cache-friendly.
-    chunk = max(1, (32 * 1024 * 1024) // (8 * n_freqs * n_channels))
+    # Account for segments + complex128 spectrum working set (~8 MiB target for L3 locality).
+    chunk = max(1, (8 * 1024 * 1024) // max(1, 48 * n_freqs * n_channels))
     for begin in range(0, starts.size, chunk):
         block = starts[begin : begin + chunk]
-        segments = views[:, block, :].transpose(1, 2, 0)
-        centred = segments - segments.mean(axis=1, keepdims=True)
-        spectrum = np.fft.rfft(centred * win[None, :, None], axis=1)
-        psd = (spectrum.real**2 + spectrum.imag**2) / scale
-        # One-sided density: double every bin except DC and (for even lengths) Nyquist.
-        psd[:, 1:-1, :] *= 2.0
-        if window % 2:
-            psd[:, -1, :] *= 2.0
+        # Keep window samples on the last contiguous axis: (n_channels, block, window).
+        segments = views[:, block, :].copy()
+        segments -= segments.mean(axis=-1, keepdims=True)
+        segments *= win
+        spectrum = np.fft.rfft(segments, axis=-1)
+        del segments
+        spec_active = spectrum[..., active_bins]
+        del spectrum
+        mag2 = np.square(spec_active.real)
+        mag2 += np.square(spec_active.imag)
+        del spec_active
+        integrals = mag2 @ active_w
+        del mag2
         stop = begin + len(block)
-        powers[begin:stop] = np.tensordot(psd, band_weights, axes=([1], [0]))
-        reference_power = np.tensordot(psd, reference_weights, axes=([1], [0]))
-        ratios[begin:stop] = powers[begin:stop] / np.maximum(reference_power, EPS)
+        band_p = integrals[..., 0].T
+        ref_p = integrals[..., 1].T
+        powers[begin:stop] = band_p
+        ratios[begin:stop] = band_p / np.maximum(ref_p, EPS)
     return times, ratios, powers
 
 
