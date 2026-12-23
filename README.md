@@ -331,7 +331,7 @@ These are runtime numbers only. Accuracy is measured separately by
 | Cleaned or repaired recordings | Not an output; NiX never modifies the signal |
 | Plots and quality reports | Self-contained HTML reports with inline SVG sparklines & batch QC index (`nix report`) |
 | Interoperability | BIDS `events.tsv`, MNE `Raw`/`Annotations` (optional `mne`), EDF/BDF, BrainVision, EEGLAB (`.set`/`.fdt`), MATLAB, NumPy, CSV/TSV |
-| Installable package | `pip install -e .` / `uv sync`; automated PyPI Trusted Publishing on `v*` tags |
+| Installable package | GitHub-only (`uv sync`, `pip install -e .`, or `pip install git+https://github.com/virajshoor/NiX.git`) |
 | Benchmarked accuracy | Semi-synthetic harness (`nix eval`) + corpus runner (`scripts/benchmark_corpus.py`); no clinical claims |
 | Runtime benchmarks | `scripts/benchmark.py`; see [Performance](#performance) |
 

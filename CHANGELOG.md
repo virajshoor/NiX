@@ -33,8 +33,7 @@ All notable changes to NiX are recorded here.
 - **Annotated-corpus benchmark runner**: `scripts/benchmark_corpus.py` for
   evaluating against BIDS `events.tsv` annotations, with an offline `--sample`
   mode.
-- **CI release automation**: PyPI Trusted Publishing job triggered on `v*` tags
-  and `-W error` enforcement in pytest.
+- **CI**: `-W error` enforcement in pytest across Python 3.10, 3.13, and 3.15.
 
 ### Changed
 

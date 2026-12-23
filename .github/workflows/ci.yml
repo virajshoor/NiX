@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -57,19 +56,3 @@ jobs:
       - run: uv build
       - run: uv run --isolated --no-project --with ./dist/nix_eeg-*.whl nix --version
       - run: uv run --isolated --no-project --with ./dist/nix_eeg-*.whl nix scan examples/data/S001R01.edf --quiet
-
-  publish:
-    needs: [lint, test, package]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version: "3.13"
-          enable-cache: true
-      - run: uv build
-      - uses: pypa/gh-action-pypi-publish@release/v1
